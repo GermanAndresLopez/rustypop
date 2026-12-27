@@ -11,6 +11,7 @@ mod logging;
 mod look;
 mod paths;
 mod registry;
+mod sound;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -28,6 +29,7 @@ use windows::core::w;
 
 use card::models::Kind;
 use card::painter::Card;
+use card::window::{Ending, Showing};
 use card::{Content, Layout, Level, Skin};
 use lang::Lang;
 use look::{Look, Read};
@@ -73,7 +75,7 @@ fn main() -> ExitCode {
     }
     // SAFETY: called before the first window is made. It fails on a Windows without it, which then scales our windows itself.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    if args.demo.is_some() || args.render.is_some() {
+    if args.demo.is_some() || args.render.is_some() || args.place {
         return tools(&args);
     }
     let _lock = match instance::lock() {
@@ -115,7 +117,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// `--demo` and `--render`: a card without a device. They run beside a RustyPop that is already there.
+/// `--demo`, `--render` and `--place`: a card without a device. They run beside a RustyPop that is already there.
 fn tools(args: &args::Args) -> ExitCode {
     // SAFETY: lets the messages below reach the console we were started from; without one there is nobody to read them.
     let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
@@ -138,12 +140,19 @@ fn try_tools(args: &args::Args) -> Result<(), String> {
         None => Ok(or),
         Some(v) => v.parse::<f32>().ok().filter(|n| (0.0..=most).contains(n)).ok_or_else(|| format!("{name}: \"{v}\" is not a number from 0 to {most}")),
     };
-    let id = args.render.as_ref().or(args.demo.as_ref()).map_or("", String::as_str);
-    let kind = Kind::named(id).ok_or_else(|| format!("\"{id}\" is not a model; there are: {}", Kind::ALL.map(Kind::id).join(", ")))?;
+    let kind = match args.render.as_ref().or(args.demo.as_ref()) {
+        Some(id) => Kind::named(id).ok_or_else(|| format!("\"{id}\" is not a model; there are: {}", Kind::ALL.iter().map(|k| k.id()).collect::<Vec<_>>().join(", ")))?,
+        None => Kind::Generic,
+    };
 
-    let mut settings = paths::data_dir().map_or_else(config::Settings::default, |d| config::load(&d.join("settings.json")).settings);
+    let file = paths::data_dir().map(|d| d.join("settings.json"));
+    let mut settings = file.as_deref().map_or_else(config::Settings::default, |f| config::load(f).settings);
     settings.card_style = choice("--style", &args.style, settings.card_style)?;
     settings.card_size = choice("--size", &args.size, settings.card_size)?;
+    settings.position = choice("--position", &args.position, settings.position)?;
+    let chosen = settings.chosen(kind.id(), None);
+    let model_style = choice("--model", &args.model, chosen.model_style)?;
+    let sound = choice("--sound", &args.sound, if args.leaving { chosen.sound_out } else { chosen.sound_in })?;
     let mut look = Look::of_windows(args.theme.as_deref());
     if args.theme.is_none()
         && let Read::Look(l) = look::read(std::env::var_os("RUSTYFILES_LOOK").map(PathBuf::from).as_deref())
@@ -151,26 +160,52 @@ fn try_tools(args: &args::Args) -> Result<(), String> {
         look = l;
     }
     let texts = Lang::choose(args.lang.as_deref().or(look.language.as_deref()), None).texts();
-    let content = Content {
-        title: format!("{} (64 GB)", texts.usb_drive),
-        state: texts.ready.into(),
-        level: Some(Level { text: format!("40 GB {}", texts.free), filled: 0.38, low: false }),
-    };
+    let content = if args.place { Content { title: texts.place_title.into(), state: texts.place_hint.into(), level: None } } else { example(kind, texts, args.leaving) };
     if args.render.is_none() {
-        return card::window::show(kind, &content, &settings, &look).map_err(|e| format!("the card cannot be shown: {e}"));
+        let playing = (settings.sound && !args.place).then(|| sound::play(sound, kind, args.leaving, settings.volume)).flatten();
+        let showing = Showing { kind, model_style, content: &content, settings: &settings, look: &look, placing: args.place };
+        let ending = card::window::show(&showing).map_err(|e| format!("the card cannot be shown: {e}"))?;
+        if let (Ending::Placed(at), Some(file)) = (ending, &file) {
+            // Read again: they may have been changed while the card was on the screen.
+            let mut now = config::load(file).settings;
+            (now.position, now.own_position) = (config::Position::Custom, at);
+            now.save(file).map_err(|e| format!("the place cannot be saved: {e}"))?;
+        }
+        if let Some(thread) = playing {
+            let _ = thread.join();
+        }
+        return Ok(());
     }
     let out = args.out.as_ref().ok_or("--render needs --out <file.png>")?;
     let scale = number("--scale", &args.scale, 1.0, 4.0)?.max(0.5);
     let shown = Card {
         kind,
+        model_style,
         content: &content,
-        layout: Layout::new(settings.card_size, true, look.text_percent as f32 / 100.0),
+        layout: Layout::new(settings.card_size, content.level.is_some(), look.text_percent as f32 / 100.0),
         skin: Skin::new(settings.card_style, &look),
         font: &look.font,
         scale,
     };
     let time = number("--time", &args.time, card::anim::FINAL, 60.0)?;
     card::picture::save(&shown, time, out.as_ref()).map_err(|e| format!("the picture cannot be made: {e}"))
+}
+
+/// What a demo card says: made-up values, only ever shown by `--demo` and `--render`.
+fn example(kind: Kind, texts: &lang::Texts, leaving: bool) -> Content {
+    let drive = matches!(kind, Kind::Usb | Kind::Ssd);
+    let level = match kind {
+        Kind::Usb => Some(Level { text: format!("40 GB {}", texts.free), filled: 0.38, low: false }),
+        Kind::Ssd => Some(Level { text: format!("612 GB {}", texts.free), filled: 0.39, low: false }),
+        Kind::Microphone | Kind::Webcam | Kind::Generic => None,
+        Kind::Mouse => Some(Level { text: "14 %".into(), filled: 0.14, low: true }),
+        _ => Some(Level { text: "82 %".into(), filled: 0.82, low: false }),
+    };
+    Content {
+        title: texts.name(kind).into(),
+        state: if leaving { texts.disconnected } else if drive { texts.ready } else { texts.connected }.into(),
+        level: level.filter(|_| !leaving),
+    }
 }
 
 /// Undoes what is outside our folder. Safe to run any number of times.

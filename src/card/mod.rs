@@ -2,6 +2,7 @@
 
 pub mod anim;
 mod gpu;
+mod input;
 mod math;
 mod mesh;
 pub mod models;
@@ -9,11 +10,12 @@ pub mod painter;
 pub mod picture;
 pub mod place;
 mod scene;
+mod screen;
 mod studio;
 pub mod window;
 
 use crate::config::{CardSize, CardStyle};
-use crate::look::{Color, Look, Theme};
+use crate::look::{Color, Look, Material, Theme};
 
 /// What a card says.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +37,7 @@ pub struct Level {
 /// The card's colours.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Skin {
+    /// Over glass this is only a wash.
     fill: Color,
     text: Color,
     /// A hairline inside the outline.
@@ -43,6 +46,19 @@ pub struct Skin {
     danger: Color,
     /// The strength of the large and the small shadow.
     shadows: [f32; 2],
+    /// There is a background at all.
+    body: bool,
+    glass: bool,
+    pub dark: bool,
+    /// The hologram is drawn dark, to be seen on a light card.
+    ink: bool,
+}
+
+/// The part of the theme's own colour that lies over glass, from rustyfiles' "surface" of 0 to 100.
+fn wash(dark: bool, surface: f32) -> f32 {
+    let (half, full) = if dark { (0.18, 0.40) } else { (0.20, 0.30) };
+    let v = surface / 50.0;
+    if v <= 1.0 { half * v } else { half + (full - half) * (v - 1.0) }
 }
 
 impl Skin {
@@ -50,16 +66,34 @@ impl Skin {
         let c = |v: u32| Color { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8, a: 255 };
         let theme = match style {
             CardStyle::Light => Theme::Light,
+            CardStyle::Dark | CardStyle::None => Theme::Dark,
             CardStyle::Black => Theme::Black,
             CardStyle::Auto | CardStyle::Glass => look.theme,
         };
-        let danger = if theme == look.theme { look.colors.danger } else { c(0xff4539) };
-        let level = c(0x30b859);
-        match theme {
-            Theme::Light => Skin { fill: c(0xffffff), text: c(0x1b1b1f), edge: Color { a: 10, ..c(0) }, level, danger, shadows: [0.25, 0.10] },
-            Theme::Dark => Skin { fill: c(0x1c1c20), text: c(0xffffff), edge: Color { a: 28, ..c(0xffffff) }, level, danger, shadows: [0.45, 0.18] },
-            Theme::Black => Skin { fill: c(0x000000), text: c(0xffffff), edge: Color { a: 28, ..c(0xffffff) }, level, danger, shadows: [0.55, 0.20] },
+        let glass = style == CardStyle::Glass || style == CardStyle::Auto && look.material == Material::Glass;
+        let (fill, text, edge, shadows) = match theme {
+            Theme::Light => (c(0xffffff), c(0x1b1b1f), Color { a: 10, ..c(0) }, [0.25, 0.10]),
+            Theme::Dark => (c(0x1c1c20), c(0xffffff), Color { a: 28, ..c(0xffffff) }, [0.45, 0.18]),
+            Theme::Black => (c(0x000000), c(0xffffff), Color { a: 28, ..c(0xffffff) }, [0.55, 0.20]),
+        };
+        let light = theme == Theme::Light;
+        let fill = if glass { Color { a: (wash(!light, look.glass.surface) * 255.0) as u8, ..fill } } else { fill };
+        Skin {
+            fill,
+            text,
+            edge,
+            level: c(0x30b859),
+            danger: if theme == look.theme { look.colors.danger } else { c(0xff4539) },
+            shadows,
+            body: style != CardStyle::None,
+            glass,
+            dark: !light,
+            ink: light,
         }
+    }
+
+    fn without_glass(self) -> Skin {
+        Skin { fill: Color { a: 255, ..self.fill }, glass: false, ..self }
     }
 }
 
@@ -83,6 +117,7 @@ pub struct Layout {
     level: Area,
     level_font: f32,
     bar: Area,
+    close: Area,
 }
 
 impl Layout {
@@ -110,6 +145,7 @@ impl Layout {
         let state = y + lines[0] + gaps[0];
         let level = state + lines[1] + gaps[1];
         let bar_width = w.min(172.0);
+        let inset = if centered { 16.0 } else { 14.0 };
         Layout {
             size: card,
             radius,
@@ -122,6 +158,7 @@ impl Layout {
             level: [x, level, w, lines[2]],
             level_font: fonts[2],
             bar: [if centered { x + (w - bar_width) / 2.0 } else { x }, level + lines[2] + gaps[2], bar_width, bar_height],
+            close: [card[0] - inset - 26.0, inset, 26.0, 26.0],
         }
     }
 
@@ -151,6 +188,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn glass_is_used_where_it_is_wanted() {
+        let mut look = Look::of_windows(Some("dark"));
+        look.material = Material::Solid;
+        assert!(!Skin::new(CardStyle::Auto, &look).glass && Skin::new(CardStyle::Glass, &look).glass);
+        look.material = Material::Glass;
+        let auto = Skin::new(CardStyle::Auto, &look);
+        assert!(auto.glass && auto.fill.a < 128 && auto.without_glass().fill.a == 255);
+        assert!(!Skin::new(CardStyle::Light, &look).glass && !Skin::new(CardStyle::None, &look).body);
+        assert_eq!([0.0, 50.0, 100.0].map(|s| wash(true, s)), [0.0, 0.18, 0.40]);
     }
 
     #[test]

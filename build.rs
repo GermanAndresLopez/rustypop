@@ -16,11 +16,15 @@ fn main() {
     let entries = [
         ("scene", "vs_model", "vs_5_0"),
         ("scene", "ps_model", "ps_5_0"),
+        ("scene", "ps_retro", "ps_5_0"),
+        ("scene", "ps_hologram", "ps_5_0"),
         ("scene", "vs_depth", "vs_5_0"),
         ("scene", "vs_ground", "vs_5_0"),
         ("scene", "ps_ground", "ps_5_0"),
         ("card", "vs_card", "vs_5_0"),
         ("card", "ps_card", "ps_5_0"),
+        ("card", "vs_picture", "vs_5_0"),
+        ("card", "ps_picture", "ps_5_0"),
     ];
     for (file, entry, target) in entries {
         let path = format!("shaders/{file}.hlsl");

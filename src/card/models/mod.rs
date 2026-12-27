@@ -1,35 +1,90 @@
 //! The devices. Each one is built once from code; how it stands at second `t` is a pure function of `t`.
 
+mod buds;
+mod generic;
+mod headset;
+mod keyboard;
+mod microphone;
+mod mouse;
+mod gamepad;
+mod pen;
+mod phone;
+mod speaker;
+mod ssd;
+mod tablet;
 mod usb;
+mod watch;
+mod webcam;
 
 use std::ops::Range;
 
 use super::anim::FINAL;
 use super::math::{Mat4, V3};
-use super::mesh::{Mesh, Vertex};
+use super::mesh::{Mesh, Shapes, Vertex};
+use crate::config::ModelStyle;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Usb,
+/// What the models are written with.
+mod prelude {
+    pub use super::super::anim::{ease_in_out, ease_out, settle, unit};
+    pub use super::super::math::Mat4;
+    pub use super::{Builder, Material, Model, Node, Pattern, ScreenKind, at, place};
+    pub use std::f32::consts::{FRAC_PI_2, PI, TAU};
+}
+
+pub fn at(x: f32, y: f32, z: f32) -> Mat4 {
+    Mat4::translation(x, y, z)
+}
+
+/// At a place, turned about x, y and z.
+pub fn place(p: V3, r: V3) -> Mat4 {
+    Mat4::translation(p[0], p[1], p[2]) * Mat4::rotation(r[0], r[1], r[2])
+}
+
+macro_rules! kinds {
+    ($($kind:ident $id:literal $module:ident $finish:ident),* $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Kind { $($kind),* }
+
+        impl Kind {
+            pub const ALL: &[Kind] = &[$(Kind::$kind),*];
+
+            pub fn id(self) -> &'static str {
+                match self { $(Kind::$kind => $id),* }
+            }
+
+            /// The colours it has when nobody chose others.
+            fn finish(self) -> Finish {
+                match self { $(Kind::$kind => $finish),* }
+            }
+
+            fn build(self, b: Builder) -> Model {
+                match self { $(Kind::$kind => $module::build(b)),* }
+            }
+        }
+    };
+}
+
+kinds! {
+    Buds "buds" buds GREEN,
+    Headset "headset" headset SILVER,
+    Speaker "speaker" speaker GRAPHITE,
+    Microphone "microphone" microphone GRAPHITE,
+    Phone "phone" phone LILAC,
+    Tablet "tablet" tablet BLUE,
+    Watch "watch" watch CORAL,
+    Keyboard "keyboard" keyboard SILVER,
+    Mouse "mouse" mouse SAND,
+    Gamepad "gamepad" gamepad LILAC,
+    Pen "pen" pen CORAL,
+    Usb "usb" usb CORAL,
+    Ssd "ssd" ssd BLUE,
+    Webcam "webcam" webcam GRAPHITE,
+    Generic "generic" generic SILVER,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 1] = [Kind::Usb];
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Kind::Usb => "usb",
-        }
-    }
-
     pub fn named(id: &str) -> Option<Kind> {
-        Kind::ALL.into_iter().find(|k| k.id() == id)
-    }
-
-    fn finish(self) -> Finish {
-        match self {
-            Kind::Usb => CORAL,
-        }
+        Kind::ALL.iter().copied().find(|k| k.id() == id)
     }
 }
 
@@ -41,7 +96,17 @@ pub struct Finish {
     pub light: u32,
 }
 
-pub const CORAL: Finish = Finish { body: 0xf0604a, dark: 0x331516, light: 0xffd2a6 };
+const fn finish(body: u32, dark: u32, light: u32) -> Finish {
+    Finish { body, dark, light }
+}
+
+const GRAPHITE: Finish = finish(0x3b3c42, 0x141518, 0xff9d3c);
+const SILVER: Finish = finish(0xe6e7eb, 0x26272c, 0x2f7bff);
+const BLUE: Finish = finish(0x2c5ea8, 0x101d33, 0x79c7ff);
+const CORAL: Finish = finish(0xf0604a, 0x331516, 0xffd2a6);
+const GREEN: Finish = finish(0x3d7d5e, 0x12271f, 0xa6f0b6);
+const LILAC: Finish = finish(0x9a84dc, 0x231c45, 0xffb0e4);
+const SAND: Finish = finish(0xdbc4a0, 0x3a2f22, 0xff7a45);
 
 /// A colour as light: 0xRRGGBB without the sRGB curve.
 pub fn linear(rgb: u32) -> V3 {
@@ -51,6 +116,14 @@ pub fn linear(rgb: u32) -> V3 {
     })
 }
 
+/// A relief on the surface, repeated along its two directions.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pattern {
+    None,
+    Weave(f32, f32),
+    Grille(f32, f32),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {
     pub color: V3,
@@ -58,28 +131,74 @@ pub struct Material {
     pub metal: f32,
     pub coat: f32,
     pub coat_roughness: f32,
+    pub pattern: Pattern,
     /// Shines by itself.
     pub glow: bool,
+    /// Shows the model's screen.
+    pub screen: bool,
+    /// Its keys go down in a wave (`uv` says where each one is).
+    pub keys: bool,
+    /// In the retro style: how much it mirrors, and whether it has a hard highlight.
+    pub mirror: f32,
+    pub shiny: bool,
 }
 
 impl Material {
     fn new(rgb: u32, roughness: f32, metal: f32) -> Material {
-        Material { color: linear(rgb), roughness, metal, coat: 0.0, coat_roughness: 0.0, glow: false }
+        Material {
+            color: linear(rgb),
+            roughness,
+            metal,
+            coat: 0.0,
+            coat_roughness: 0.0,
+            pattern: Pattern::None,
+            glow: false,
+            screen: false,
+            keys: false,
+            mirror: 0.05,
+            shiny: false,
+        }
     }
-    fn gloss(rgb: u32) -> Material {
-        Material { coat: 1.0, coat_roughness: 0.04, ..Material::new(rgb, 0.16, 0.0) }
+    pub fn plastic(rgb: u32) -> Material {
+        Material::new(rgb, 0.3, 0.0)
     }
-    fn matte(rgb: u32) -> Material {
+    pub fn gloss(rgb: u32) -> Material {
+        Material { coat: 1.0, coat_roughness: 0.04, mirror: 0.13, shiny: true, ..Material::new(rgb, 0.16, 0.0) }
+    }
+    pub fn glass(rgb: u32) -> Material {
+        Material { coat: 1.0, coat_roughness: 0.01, mirror: 0.13, shiny: true, ..Material::new(rgb, 0.04, 0.1) }
+    }
+    pub fn matte(rgb: u32) -> Material {
         Material::new(rgb, 0.62, 0.0)
     }
-    fn metal(rgb: u32) -> Material {
-        Material::new(rgb, 0.24, 1.0)
+    pub fn rubber(rgb: u32) -> Material {
+        Material::new(rgb, 0.88, 0.0)
     }
-    fn satin(rgb: u32) -> Material {
-        Material::new(rgb, 0.38, 0.92)
+    pub fn fabric(rgb: u32, across: f32, along: f32) -> Material {
+        Material { pattern: Pattern::Weave(across, along), ..Material::new(rgb, 0.95, 0.0) }
     }
-    fn glow(rgb: u32, power: f32) -> Material {
+    pub fn metal(rgb: u32) -> Material {
+        Material { mirror: 0.5, shiny: true, ..Material::new(rgb, 0.24, 1.0) }
+    }
+    pub fn satin(rgb: u32) -> Material {
+        Material { mirror: 0.13, shiny: true, ..Material::new(rgb, 0.38, 0.92) }
+    }
+    pub fn glow(rgb: u32, power: f32) -> Material {
         Material { color: linear(rgb).map(|c| c * power), glow: true, ..Material::new(0, 1.0, 0.0) }
+    }
+    pub fn screen() -> Material {
+        Material { screen: true, ..Material::new(0, 1.0, 0.0) }
+    }
+
+    /// The same thing made of clay: pale, with only a breath of its colour.
+    fn in_clay(self) -> Material {
+        if self.glow {
+            return self;
+        }
+        let c = if self.screen { linear(0x8d857c) } else { self.color };
+        let light = (c.iter().fold(0.0f32, |a, b| a.max(*b)) + c.iter().fold(1.0f32, |a, b| a.min(*b))) / 2.0;
+        let (pale, k) = (linear(0xf3eee8), 0.62 + 0.38 * (light * 1.9).min(1.0));
+        Material { color: [0, 1, 2].map(|i| (pale[i] * 0.88 + c[i] * 0.12) * k), roughness: 0.96, metal: 0.0, coat: 0.0, pattern: Pattern::None, screen: false, ..self }
     }
 }
 
@@ -89,10 +208,23 @@ pub struct Node {
     pub at: Mat4,
     pub visible: bool,
     pub opacity: f32,
+    /// How strongly its lights shine.
+    pub power: f32,
+    /// How much of it there is, from its beginning: a line that is being drawn.
+    pub drawn: f32,
 }
 
 impl Node {
-    const STILL: Node = Node { at: Mat4::IDENTITY, visible: true, opacity: 1.0 };
+    const STILL: Node = Node { at: Mat4::IDENTITY, visible: true, opacity: 1.0, power: 1.0, drawn: 1.0 };
+}
+
+/// What a screen shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenKind {
+    Phone,
+    Tablet,
+    Watch,
+    Speaker,
 }
 
 /// All the triangles of one node and one material.
@@ -108,6 +240,8 @@ pub struct Model {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     pub batches: Vec<Batch>,
+    pub finish: Finish,
+    pub screen: Option<ScreenKind>,
     nodes: usize,
     pose: fn(f32, &mut [Node]),
     /// How it is turned when it rests, in radians about x and y.
@@ -121,11 +255,8 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn new(kind: Kind) -> Model {
-        let finish = kind.finish();
-        match kind {
-            Kind::Usb => usb::build(&finish),
-        }
+    pub fn new(kind: Kind, style: ModelStyle) -> Model {
+        kind.build(Builder { finish: kind.finish(), shapes: Shapes { low: style == ModelStyle::Retro }, clay: style == ModelStyle::Clay, hologram: style == ModelStyle::Hologram, parts: vec![], screen: None })
     }
 
     /// How every part stands at second `t`.
@@ -157,21 +288,32 @@ impl Model {
 }
 
 /// Collects the parts of a model.
-#[derive(Default)]
-struct Builder {
+pub struct Builder {
+    pub finish: Finish,
+    pub shapes: Shapes,
+    clay: bool,
+    pub hologram: bool,
     parts: Vec<(usize, Material, bool, Mesh)>,
+    screen: Option<ScreenKind>,
 }
 
 impl Builder {
-    fn add(&mut self, node: usize, material: Material, mesh: &Mesh, at: Mat4) {
+    pub fn add(&mut self, node: usize, material: Material, mesh: &Mesh, at: Mat4) {
         self.put(node, material, false, mesh, at);
     }
 
-    fn add_see_through(&mut self, node: usize, material: Material, mesh: &Mesh, at: Mat4) {
+    pub fn add_see_through(&mut self, node: usize, material: Material, mesh: &Mesh, at: Mat4) {
         self.put(node, material, true, mesh, at);
     }
 
+    pub fn add_screen(&mut self, node: usize, kind: ScreenKind, mesh: &Mesh, at: Mat4) {
+        let lit = !self.clay && !self.hologram;
+        self.screen = lit.then_some(kind);
+        self.put(node, if self.hologram { Material::glass(0) } else { Material::screen() }, lit, mesh, at);
+    }
+
     fn put(&mut self, node: usize, material: Material, see_through: bool, mesh: &Mesh, at: Mat4) {
+        let material = if self.clay { material.in_clay() } else { material };
         let i = self.parts.iter().position(|p| (p.0, p.1, p.2) == (node, material, see_through)).unwrap_or_else(|| {
             self.parts.push((node, material, see_through, Mesh::default()));
             self.parts.len() - 1
@@ -180,9 +322,22 @@ impl Builder {
     }
 
     /// `fit` makes the model a little smaller or larger than the others.
-    fn finish(self, tilt: f32, rest: f32, fit: f32, pose: fn(f32, &mut [Node])) -> Model {
+    pub fn finish(self, tilt: f32, rest: f32, fit: f32, pose: fn(f32, &mut [Node])) -> Model {
         let nodes = self.parts.iter().map(|p| p.0 + 1).max().unwrap_or(0);
-        let mut m = Model { vertices: vec![], indices: vec![], batches: vec![], nodes, pose, tilt, rest, fit: Mat4::IDENTITY, foot: 0.0, span: 0.0 };
+        let mut m = Model {
+            vertices: vec![],
+            indices: vec![],
+            batches: vec![],
+            finish: self.finish,
+            screen: self.screen,
+            nodes,
+            pose,
+            tilt,
+            rest,
+            fit: Mat4::IDENTITY,
+            foot: 0.0,
+            span: 0.0,
+        };
         for (node, material, see_through, mesh) in self.parts {
             let (start, base) = (m.indices.len() as u32, m.vertices.len() as u32);
             m.vertices.extend(mesh.vertices);
@@ -202,24 +357,39 @@ impl Builder {
 
 #[cfg(test)]
 mod tests {
+    use super::super::mesh::tests::inside_out;
     use super::*;
 
     #[test]
-    fn every_model_is_sound_at_every_moment() {
-        for kind in Kind::ALL {
+    fn every_model_is_sound_in_every_style_at_every_moment() {
+        for &kind in Kind::ALL {
             assert_eq!(Kind::named(kind.id()), Some(kind));
-            let m = Model::new(kind);
-            assert!(m.indices.iter().all(|i| (*i as usize) < m.vertices.len()));
-            for i in 0..=360 {
-                let t = i as f32 / 60.0;
-                let nodes = m.pose(t);
-                assert_eq!(nodes, m.pose(t), "a pose depends on the time alone");
-                for n in nodes {
-                    assert!(n.at.0.iter().flatten().all(|v| v.is_finite()) && (0.0..=1.0).contains(&n.opacity), "{kind:?} at {t}");
+            for style in [ModelStyle::Premium, ModelStyle::Retro, ModelStyle::Clay, ModelStyle::Hologram] {
+                let m = Model::new(kind, style);
+                assert!(m.indices.iter().all(|i| (*i as usize) < m.vertices.len()));
+                for b in &m.batches {
+                    let wrong = inside_out(&m.vertices, &m.indices[b.indices.start as usize..b.indices.end as usize]);
+                    assert!(wrong < 0.02, "{kind:?} {style:?}: {wrong} of node {} faces inwards", b.node);
                 }
+                for i in 0..=120 {
+                    let t = i as f32 / 20.0;
+                    let nodes = m.pose(t);
+                    assert_eq!(nodes, m.pose(t), "a pose depends on the time alone");
+                    for n in nodes {
+                        assert!(n.at.0.iter().flatten().all(|v| v.is_finite()) && (0.0..=1.0).contains(&n.opacity) && (0.0..=1.0).contains(&n.drawn), "{kind:?} at {t}");
+                    }
+                }
+                assert!(m.span > 0.5 && m.span < 3.5 && m.foot < 0.0, "{kind:?}: {} wide, foot at {}", m.span, m.foot);
             }
-            assert!(m.span > 0.5 && m.span < 3.5 && m.foot < 0.0, "{kind:?}: {} wide, foot at {}", m.span, m.foot);
         }
         assert_eq!(Kind::named("toaster"), None);
+    }
+
+    #[test]
+    fn models_stay_light() {
+        for &kind in Kind::ALL {
+            let n = Model::new(kind, ModelStyle::Premium).indices.len() / 3;
+            assert!(n < 90_000, "{kind:?} has {n} triangles");
+        }
     }
 }

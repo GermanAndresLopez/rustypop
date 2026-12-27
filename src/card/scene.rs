@@ -10,8 +10,10 @@ use super::anim::{ease_out, unit};
 use super::gpu::{Gpu, given};
 use super::math::{Mat4, V3, normalize};
 use super::mesh::Vertex;
-use super::models::{Kind, Model};
+use super::models::{Batch, Kind, Model, Pattern, linear};
+use super::screen::Screen;
 use super::studio;
+use crate::config::ModelStyle;
 
 const SHADOW_SIZE: u32 = 1024;
 const EYE: V3 = [0.0, 0.75, 8.6];
@@ -28,6 +30,10 @@ struct Frame {
     key_dir: V3,
     key_power: f32,
     diffuse: [[f32; 4]; 9],
+    time: f32,
+    snap: f32,
+    ink: f32,
+    unused: f32,
 }
 
 #[repr(C)]
@@ -38,6 +44,7 @@ struct Draw {
     color: [f32; 4],
     material: [f32; 4],
     flags: [f32; 4],
+    pattern: [f32; 4],
 }
 
 /// The moment to draw.
@@ -47,6 +54,8 @@ pub struct Shot {
     pub time: f32,
     /// Shows it at rest: no turning in, no swaying.
     pub still: bool,
+    /// Turned by hand, in radians.
+    pub spin: f32,
 }
 
 struct Target {
@@ -58,6 +67,10 @@ struct Target {
 
 pub struct Scene {
     model: Model,
+    style: ModelStyle,
+    /// The hologram is drawn dark, for a light card.
+    ink: bool,
+    screen: Option<Screen>,
     vertices: ID3D11Buffer,
     indices: ID3D11Buffer,
     frame: ID3D11Buffer,
@@ -74,6 +87,7 @@ pub struct Scene {
     shadow_map: ID3D11ShaderResourceView,
     samplers: [Option<ID3D11SamplerState>; 2],
     raster: ID3D11RasterizerState,
+    both_sides: ID3D11RasterizerState,
     solid: ID3D11BlendState,
     over: ID3D11BlendState,
     depth_write: ID3D11DepthStencilState,
@@ -98,8 +112,9 @@ fn texture(gpu: &Gpu, desc: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11Texture2D> {
 
 impl Scene {
     /// `size` is the picture's, in pixels.
-    pub fn new(gpu: &Gpu, kind: Kind, size: [u32; 2]) -> Result<Scene> {
-        let model = Model::new(kind);
+    pub fn new(gpu: &Gpu, kind: Kind, style: ModelStyle, ink: bool, size: [u32; 2]) -> Result<Scene> {
+        let model = Model::new(kind, style);
+        let screen = model.screen.map(|s| Screen::new(gpu, s, model.finish, size[1])).transpose()?;
         let light = studio::build();
         let d = &gpu.device;
         // SAFETY: creation calls on a live device. The bytecode was made by build.rs for these stages; every description and
@@ -107,18 +122,23 @@ impl Scene {
         unsafe {
             let (mut vs_model, mut ps_model, mut vs_depth, mut vs_ground, mut ps_ground, mut layout) = (None, None, None, None, None, None);
             d.CreateVertexShader(shader!("vs_model"), None, Some(&mut vs_model))?;
-            d.CreatePixelShader(shader!("ps_model"), None, Some(&mut ps_model))?;
+            let pixels: &[u8] = match style {
+                ModelStyle::Premium | ModelStyle::Clay => shader!("ps_model"),
+                ModelStyle::Retro => shader!("ps_retro"),
+                ModelStyle::Hologram => shader!("ps_hologram"),
+            };
+            d.CreatePixelShader(pixels, None, Some(&mut ps_model))?;
             d.CreateVertexShader(shader!("vs_depth"), None, Some(&mut vs_depth))?;
             d.CreateVertexShader(shader!("vs_ground"), None, Some(&mut vs_ground))?;
             d.CreatePixelShader(shader!("ps_ground"), None, Some(&mut ps_ground))?;
-            let element = |name, offset| D3D11_INPUT_ELEMENT_DESC {
+            let element = |name, offset, format| D3D11_INPUT_ELEMENT_DESC {
                 SemanticName: name,
-                Format: DXGI_FORMAT_R32G32B32_FLOAT,
+                Format: format,
                 AlignedByteOffset: offset,
                 InputSlotClass: D3D11_INPUT_PER_VERTEX_DATA,
                 ..Default::default()
             };
-            d.CreateInputLayout(&[element(s!("POSITION"), 0), element(s!("NORMAL"), 12)], shader!("vs_model"), Some(&mut layout))?;
+            d.CreateInputLayout(&[element(s!("POSITION"), 0, DXGI_FORMAT_R32G32B32_FLOAT), element(s!("NORMAL"), 12, DXGI_FORMAT_R32G32B32_FLOAT), element(s!("TEXCOORD"), 24, DXGI_FORMAT_R32G32_FLOAT)], shader!("vs_model"), Some(&mut layout))?;
 
             let shadow = texture(
                 gpu,
@@ -158,30 +178,17 @@ impl Scene {
                 sampler(D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_COMPARISON_NEVER)?,
                 sampler(D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_COMPARISON_LESS_EQUAL)?,
             ];
-            let mut raster = None;
-            let desc = D3D11_RASTERIZER_DESC {
+            let raster = |cull| {
+                let desc = D3D11_RASTERIZER_DESC {
                 FillMode: D3D11_FILL_SOLID,
-                CullMode: D3D11_CULL_BACK,
+                CullMode: cull,
                 FrontCounterClockwise: true.into(),
                 DepthClipEnable: true.into(),
                 MultisampleEnable: true.into(),
                 ..Default::default()
-            };
-            d.CreateRasterizerState(&desc, Some(&mut raster))?;
-            let blend = |on: bool| {
-                let mut desc = D3D11_BLEND_DESC::default();
-                desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
-                    BlendEnable: on.into(),
-                    SrcBlend: D3D11_BLEND_ONE,
-                    DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
-                    BlendOp: D3D11_BLEND_OP_ADD,
-                    SrcBlendAlpha: D3D11_BLEND_ONE,
-                    DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
-                    BlendOpAlpha: D3D11_BLEND_OP_ADD,
-                    RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
                 };
                 let mut out = None;
-                d.CreateBlendState(&desc, Some(&mut out))?;
+                d.CreateRasterizerState(&desc, Some(&mut out))?;
                 given(out)
             };
             let depth = |mask| {
@@ -212,6 +219,9 @@ impl Scene {
                 vertices: gpu.filled(&model.vertices, D3D11_BIND_VERTEX_BUFFER)?,
                 indices: gpu.filled(&model.indices, D3D11_BIND_INDEX_BUFFER)?,
                 model,
+                style,
+                ink,
+                screen,
                 frame: gpu.constants::<Frame>(D3D11_BIND_CONSTANT_BUFFER)?,
                 draw: gpu.constants::<Draw>(D3D11_BIND_CONSTANT_BUFFER)?,
                 vs_model: given(vs_model)?,
@@ -225,9 +235,10 @@ impl Scene {
                 shadow_view: given(shadow_view)?,
                 shadow_map: given(shadow_map)?,
                 samplers,
-                raster: given(raster)?,
-                solid: blend(false)?,
-                over: blend(true)?,
+                raster: raster(D3D11_CULL_BACK)?,
+                both_sides: raster(D3D11_CULL_NONE)?,
+                solid: gpu.blend(false)?,
+                over: gpu.blend(true)?,
                 depth_write: depth(D3D11_DEPTH_WRITE_MASK_ALL)?,
                 depth_read: depth(D3D11_DEPTH_WRITE_MASK_ZERO)?,
                 target: Target { color, color_view: given(color_view)?, depth_view: given(depth_view)?, size },
@@ -236,12 +247,13 @@ impl Scene {
         }
     }
 
-    pub fn render(&self, gpu: &Gpu, shot: Shot) {
+    pub fn render(&self, gpu: &Gpu, shot: Shot) -> Result<()> {
+        let screen = self.screen.as_ref().map(|s| s.show(gpu, shot.time)).transpose()?;
         let (m, t) = (&self.model, shot.time);
         let arrived = if shot.still { 1.0 } else { ease_out(t / 1.15) };
         let calm = if shot.still { 0.0 } else { unit(t - 1.6) };
         let lift = (t * 1.25).sin() * 0.02 * calm + (1.0 - arrived) * 0.1;
-        let turn = m.rest + (t * 0.62).sin() * 0.17 * calm - (1.0 - arrived) * 2.1;
+        let turn = m.rest + (t * 0.62).sin() * 0.17 * calm - (1.0 - arrived) * 2.1 + shot.spin;
         let size = 0.92 + 0.08 * arrived;
         let root = Mat4::translation(0.0, lift, 0.0) * Mat4::rotation(m.tilt, turn, 0.0) * Mat4::scaling(size, size, size);
         let nodes = m.pose(t);
@@ -256,10 +268,18 @@ impl Scene {
                 view_proj: Mat4::perspective(22.0 / aspect.min(1.0), aspect, 0.1, 40.0) * view,
                 light_view_proj: light,
                 eye: EYE,
-                exposure: 1.02,
+                exposure: if self.style == ModelStyle::Clay { 0.95 } else { 1.02 },
                 key_dir: normalize(KEY_LIGHT),
-                key_power: 1.5,
+                key_power: match self.style {
+                    ModelStyle::Clay => 2.1,
+                    ModelStyle::Retro => 2.5,
+                    ModelStyle::Premium | ModelStyle::Hologram => 1.5,
+                },
                 diffuse: self.diffuse.map(|c| [c[0], c[1], c[2], 0.0]),
+                time: t,
+                snap: if self.style == ModelStyle::Retro { 110.0 } else { 0.0 },
+                ink: self.ink as u32 as f32,
+                unused: 0.0,
             },
         );
         let whole = |w, h| D3D11_VIEWPORT { Width: w, Height: h, MaxDepth: 1.0, ..Default::default() };
@@ -267,15 +287,24 @@ impl Scene {
         // SAFETY: every object bound here belongs to this device and lives as long as `self`; the draws stay inside the index buffer
         // because the batches were counted while it was filled.
         unsafe {
-            let batches = |see_through: bool, solid_only: bool| {
-                for b in m.batches.iter().filter(|b| b.see_through == see_through && !(solid_only && b.material.glow)) {
+            let hologram = self.style == ModelStyle::Hologram;
+            let light = linear(m.finish.light);
+            // Which batches: solid ones, see-through ones, those that give a shadow.
+            let batches = |wanted: &dyn Fn(&Batch) -> bool| {
+                for b in m.batches.iter().filter(|b| wanted(b)) {
                     let node = nodes[b.node];
                     if !node.visible {
                         continue;
                     }
                     let world = root * node.at;
-                    let [r, g, bl] = b.material.color;
                     let k = b.material;
+                    let power = if k.glow && !hologram { node.power } else { 1.0 };
+                    let [r, g, bl] = if hologram { light } else { k.color.map(|v| v * power) };
+                    let (kind, across, along) = match k.pattern {
+                        Pattern::None => (0.0, 0.0, 0.0),
+                        Pattern::Weave(x, y) => (1.0, x, y),
+                        Pattern::Grille(x, y) => (2.0, x, y),
+                    };
                     gpu.update(
                         &self.draw,
                         &Draw {
@@ -283,10 +312,13 @@ impl Scene {
                             normal_world: world.for_normals(),
                             color: [r, g, bl, node.opacity],
                             material: [k.roughness, k.metal, k.coat, k.coat_roughness],
-                            flags: [k.glow as u32 as f32, 0.0, 0.0, 0.0],
+                            flags: [k.glow, k.screen, k.keys, k.shiny].map(|f| f as u32 as f32),
+                            pattern: [kind, across, along, k.mirror],
                         },
                     );
-                    c.DrawIndexed(b.indices.end - b.indices.start, b.indices.start, 0);
+                    let count = b.indices.end - b.indices.start;
+                    let count = if node.drawn < 1.0 { (count as f32 * node.drawn) as u32 / 3 * 3 } else { count };
+                    c.DrawIndexed(count, b.indices.start, 0);
                 }
             };
             c.ClearState();
@@ -305,19 +337,21 @@ impl Scene {
             c.ClearDepthStencilView(&self.shadow_view, D3D11_CLEAR_DEPTH.0, 1.0, 0);
             c.RSSetViewports(Some(&[whole(SHADOW_SIZE as f32, SHADOW_SIZE as f32)]));
             c.VSSetShader(&self.vs_depth, None);
-            batches(false, true);
+            if matches!(self.style, ModelStyle::Premium | ModelStyle::Clay) {
+                batches(&|b| !b.see_through && !b.material.glow);
+            }
 
             // The device.
             c.OMSetRenderTargets(Some(&[Some(self.target.color_view.clone())]), &self.target.depth_view);
             c.ClearRenderTargetView(&self.target.color_view, &[0.0; 4]);
             c.ClearDepthStencilView(&self.target.depth_view, D3D11_CLEAR_DEPTH.0, 1.0, 0);
             c.RSSetViewports(Some(&[whole(w, h)]));
-            c.PSSetShaderResources(0, Some(&[Some(self.studio.clone()), Some(self.shadow_map.clone())]));
+            c.PSSetShaderResources(0, Some(&[Some(self.studio.clone()), Some(self.shadow_map.clone()), screen]));
             c.PSSetSamplers(0, Some(&self.samplers));
             c.VSSetShader(&self.vs_model, None);
             c.PSSetShader(&self.ps_model, None);
             c.OMSetBlendState(&self.solid, None, u32::MAX);
-            batches(false, false);
+            batches(&|b| !b.see_through && (!hologram || b.material.glow));
 
             // The soft spot under it, then what can be seen through.
             c.OMSetBlendState(&self.over, None, u32::MAX);
@@ -325,21 +359,28 @@ impl Scene {
             let wide = m.span * 1.12 * size;
             let world = Mat4::translation(0.0, m.foot - 0.1, 0.0) * Mat4::scaling(wide, 1.0, (wide * 0.6).min(1.5));
             let opacity = unit(t / 0.5) * (1.0 - lift * 2.0) * 0.9;
-            gpu.update(&self.draw, &Draw { world, normal_world: world, color: [0.0, 0.0, 0.0, opacity], material: [0.0; 4], flags: [0.0; 4] });
+            gpu.update(&self.draw, &Draw { world, normal_world: world, color: [0.0, 0.0, 0.0, opacity], material: [0.0; 4], flags: [0.0; 4], pattern: [0.0; 4] });
             c.VSSetShader(&self.vs_ground, None);
             c.PSSetShader(&self.ps_ground, None);
             c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             c.RSSetState(None);
-            c.Draw(4, 0);
+            if !hologram {
+                c.Draw(4, 0);
+            }
             c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             c.RSSetState(&self.raster);
             c.VSSetShader(&self.vs_model, None);
             c.PSSetShader(&self.ps_model, None);
-            batches(true, false);
+            if hologram {
+                c.RSSetState(&self.both_sides);
+                batches(&|b| !b.see_through && !b.material.glow);
+            }
+            batches(&|b| b.see_through);
 
             c.OMSetRenderTargets(None, None);
             c.ResolveSubresource(&self.picture, 0, &self.target.color, 0, COLOR);
         }
+        Ok(())
     }
 }
 
@@ -392,6 +433,6 @@ mod tests {
 
     #[test]
     fn constant_buffers_have_the_shaders_layout() {
-        assert_eq!((size_of::<Frame>(), size_of::<Draw>()), (64 * 2 + 32 + 144, 64 * 2 + 48));
+        assert_eq!((size_of::<Frame>(), size_of::<Draw>()), (64 * 2 + 32 + 144 + 16, 64 * 2 + 64));
     }
 }

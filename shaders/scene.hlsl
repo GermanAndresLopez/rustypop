@@ -9,6 +9,10 @@ cbuffer Frame : register(b0) {
     float3 key_dir;
     float key_power;
     float4 sh[9]; // the studio's diffuse light
+    float time;
+    float snap;   // the retro style's coarse grid of corners, 0 for none
+    float ink;    // 1: the hologram is dark, for a light card
+    float unused;
 };
 
 cbuffer Draw : register(b1) {
@@ -16,11 +20,13 @@ cbuffer Draw : register(b1) {
     row_major float4x4 normal_world;
     float4 color;    // linear, and the opacity
     float4 material; // roughness, metalness, clear coat, its roughness
-    float4 flags;    // x: draws the plain colour, without light
+    float4 flags;    // plain colour without light, shows the screen, keys that go down, hard highlight (retro)
+    float4 pattern;  // 0 none, 1 weave, 2 grille; repeats across and along; how much it mirrors (retro)
 };
 
 TextureCube studio : register(t0);
 Texture2D shadow_map : register(t1);
+Texture2D screen : register(t2);
 SamplerState linear_clamp : register(s0);
 SamplerComparisonState shadow_compare : register(s1);
 
@@ -31,19 +37,39 @@ struct Surface {
     float4 position : SV_Position;
     float3 world_pos : TEXCOORD0;
     float3 normal : TEXCOORD1;
+    float2 uv : TEXCOORD2;
 };
 
-Surface vs_model(float3 position : POSITION, float3 normal : NORMAL) {
+float ease_out(float x) {
+    return 1 - pow(1 - saturate(x), 4);
+}
+
+// Keys rise into their places and then go down in a wave. `uv` says where a key is.
+float3 on_key(float3 p, float2 uv) {
+    if (flags.z > 0) {
+        float k = (time - 0.45) * 3.6 - uv.x - uv.y * 0.12;
+        p.y += (1 - ease_out((time - 0.05 - uv.x * 0.06) / 0.4)) * 0.25 - (k > 0 && k < 1 ? 0.075 * sin(k * PI) : 0);
+    }
+    return p;
+}
+
+Surface vs_model(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD) {
     Surface o;
-    float4 w = mul(world, float4(position, 1));
+    float4 w = mul(world, float4(on_key(position, uv), 1));
     o.position = mul(view_proj, w);
+    if (snap > 0) {
+        o.position.xy = floor(o.position.xy / o.position.w * snap + 0.5) / snap * o.position.w;
+        // Moved corners tilt what is flat: a screen comes forward, not to sink into its glass.
+        if (flags.y > 0) o.position.z -= 0.00015 * o.position.w;
+    }
     o.world_pos = w.xyz;
     o.normal = mul((float3x3)normal_world, normal);
+    o.uv = uv;
     return o;
 }
 
-float4 vs_depth(float3 position : POSITION) : SV_Position {
-    return mul(light_view_proj, mul(world, float4(position, 1)));
+float4 vs_depth(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD) : SV_Position {
+    return mul(light_view_proj, mul(world, float4(on_key(position, uv), 1)));
 }
 
 float3 to_srgb(float3 c) {
@@ -98,8 +124,60 @@ float key_shadow(float3 p, float3 n) {
     return sum / 25;
 }
 
-float4 ps_model(Surface i) : SV_Target {
+// How high the relief is, 0 to 1. Where its repeats are smaller than the pixels it fades to its mean.
+float relief(float2 uv) {
+    if (pattern.x == 0) return 1;
+    float2 q = uv * pattern.yz * (pattern.x == 1 ? 4 : 1);
+    float fine = saturate(max(fwidth(q.x), fwidth(q.y)) * 1.6 - 0.35);
+    if (pattern.x == 1) {
+        q.y += 0.5 * fmod(abs(floor(q.x)), 2);
+        return lerp(saturate(1.15 - 1.5 * length(frac(q) - 0.5)), 0.6, fine);
+    }
+    float2 a = frac(q) - 0.25, b = frac(q) - 0.75;
+    return lerp(smoothstep(0.15, 0.19, min(length(a), length(b))), 0.8, fine);
+}
+
+// What needs no light: lamps and screens.
+bool unlit(Surface i, out float4 c) {
+    c = float4(to_srgb(color.rgb) * color.a, color.a);
+    if (flags.y > 0) c = screen.SampleLevel(linear_clamp, i.uv, 0) * color.a;
+    return flags.x > 0 || flags.y > 0;
+}
+
+// Few colours, an ordered pattern between them, a hard highlight and light for each corner of a coarse model.
+float4 ps_retro(Surface i) : SV_Target {
+    float4 plain;
+    if (unlit(i, plain)) return plain;
+    float3 n = normalize(i.normal), v = normalize(eye - i.world_pos), h = normalize(key_dir + v);
+    float grain = 0.8 + 0.2 * frac(sin(dot(floor(i.uv * 96), float2(12.9898, 78.233))) * 43758.5453);
+    float3 base = color.rgb * grain;
+    float key = key_power * saturate(dot(n, key_dir));
+    float3 lit = base / PI * (key + 1.7 * lerp(float3(0.254, 0.246, 0.296), 1, n.y * 0.5 + 0.5));
+    float3 tint = flags.w > 0 ? float3(0.624, 0.672, 0.791) : float3(0.030, 0.034, 0.045);
+    float hard = flags.w > 0 ? 26 : 9;
+    float3 f = tint + (1 - tint) * exp2((-5.55473 * saturate(dot(v, h)) - 6.98316) * saturate(dot(v, h)));
+    lit += key * f * 0.25 * (hard * 0.5 + 1) / PI * pow(saturate(dot(n, h)), hard);
+    lit = lerp(lit, studio.SampleLevel(linear_clamp, reflect(-v, n), 1).rgb, pattern.w);
+    static const float order[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+    uint2 at = uint2(i.position.xy) % 4;
+    return float4(floor(to_srgb(lit) * 20 + order[at.x + at.y * 4] / 16) / 20 * color.a, color.a);
+}
+
+// Bright edges, scan lines and a band that climbs.
+float4 ps_hologram(Surface i) : SV_Target {
     if (flags.x > 0) return float4(to_srgb(color.rgb) * color.a, color.a);
+    float f = pow(saturate(1 - abs(dot(normalize(i.normal), normalize(eye - i.world_pos)))), 1.7);
+    float lines = 0.72 + 0.28 * sin(i.world_pos.y * 95 - time * 5);
+    float band = 1 - smoothstep(0, 0.12, abs(frac(i.world_pos.y * 0.28 - time * 0.22) - 0.5));
+    float3 c = lerp(color.rgb, color.rgb * color.rgb * color.rgb * 0.55, ink);
+    c = lerp(c, 1, (f * 0.35 + band * 0.3) * (1 - ink));
+    float a = saturate((0.05 + f * 0.72 + band * 0.16) * lines * (1 + ink * 0.55)) * color.a;
+    return float4(to_srgb(c) * a, a);
+}
+
+float4 ps_model(Surface i) : SV_Target {
+    float4 plain;
+    if (unlit(i, plain)) return plain;
 
     float3 n = normalize(i.normal);
     float3 v = normalize(eye - i.world_pos);
@@ -112,8 +190,9 @@ float4 ps_model(Surface i) : SV_Target {
     float3 dn = abs(ddx(n)) + abs(ddy(n));
     float bend = min(max(max(dn.x, dn.y), dn.z), 0.3);
     float roughness = min(max(material.x, 0.04) + bend, 1);
-    float3 albedo = color.rgb * (1 - material.y);
-    float3 f0 = lerp(0.04, color.rgb, material.y);
+    float3 base = color.rgb * lerp(0.4, 1, relief(i.uv));
+    float3 albedo = base * (1 - material.y);
+    float3 f0 = lerp(0.04, base, material.y);
 
     float key = nl > 0 ? key_power * nl * key_shadow(i.world_pos, n) : 0;
     float2 ab = reflectance(roughness, nv);

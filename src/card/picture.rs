@@ -20,7 +20,7 @@ use super::scene::Shot;
 pub fn save(card: &Card, time: f32, out: &Path) -> Result<()> {
     let gpu = Gpu::new()?;
     let painter = Painter::new(&gpu, card)?;
-    let size = card.layout.window_size().map(|v| (v * card.scale).ceil() as u32);
+    let size = card.window_size();
     let desc = D3D11_TEXTURE2D_DESC {
         Width: size[0],
         Height: size[1],
@@ -40,7 +40,7 @@ pub fn save(card: &Card, time: f32, out: &Path) -> Result<()> {
         gpu.device.CreateTexture2D(&desc, None, Some(&mut target))?;
         gpu.device.CreateTexture2D(&read_back, None, Some(&mut staging))?;
         let (target, staging) = (given(target)?, given(staging)?);
-        painter.paint(&gpu, &target, size, Shot { time, still: false })?;
+        painter.paint(&gpu, &target, Shot { time, still: false, spin: 0.0 })?;
         gpu.context.CopyResource(&staging, &target);
         let mut map = D3D11_MAPPED_SUBRESOURCE::default();
         gpu.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;

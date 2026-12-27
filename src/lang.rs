@@ -1,5 +1,6 @@
 //! What the user reads, in English and Spanish. Any other language gets English.
 
+use crate::card::models::Kind;
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,14 +35,48 @@ fn windows_locale() -> String {
 }
 
 pub struct Texts {
-    pub usb_drive: &'static str,
+    pub connected: &'static str,
+    pub disconnected: &'static str,
+    /// A drive that can be used.
     pub ready: &'static str,
     /// Follows an amount: "40 GB free".
     pub free: &'static str,
+    pub place_title: &'static str,
+    pub place_hint: &'static str,
+    /// In the order of `Kind::ALL`.
+    names: [&'static str; 15],
 }
 
-const EN: Texts = Texts { usb_drive: "USB drive", ready: "Ready to use", free: "free" };
-const ES: Texts = Texts { usb_drive: "Unidad USB", ready: "Lista para usar", free: "libres" };
+impl Texts {
+    pub fn name(&self, kind: Kind) -> &'static str {
+        Kind::ALL.iter().position(|k| *k == kind).map_or("", |i| self.names[i])
+    }
+}
+
+const EN: Texts = Texts {
+    connected: "Connected",
+    disconnected: "Disconnected",
+    ready: "Ready to use",
+    free: "free",
+    place_title: "Drag me anywhere",
+    place_hint: "Cards will appear here",
+    names: [
+        "Wireless earbuds", "Headset", "Speaker", "Microphone", "Phone", "Tablet", "Watch", "Keyboard", "Mouse", "Gamepad", "Digital pen", "USB drive", "External disk",
+        "Webcam", "Device",
+    ],
+};
+const ES: Texts = Texts {
+    connected: "Conectado",
+    disconnected: "Desconectado",
+    ready: "Lista para usar",
+    free: "libres",
+    place_title: "Arrástrame",
+    place_hint: "Las tarjetas saldrán aquí",
+    names: [
+        "Audífonos", "Diadema", "Parlante", "Micrófono", "Celular", "Tableta", "Reloj", "Teclado", "Ratón", "Mando", "Lápiz digital", "Unidad USB", "Disco externo", "Cámara web",
+        "Dispositivo",
+    ],
+};
 
 #[cfg(test)]
 mod tests {

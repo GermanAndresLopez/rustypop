@@ -42,3 +42,21 @@ float4 ps_card(float4 at : SV_Position) : SV_Target {
     float alpha = body * fill.a;
     return float4(c * alpha, alpha + a * (1 - body));
 }
+
+cbuffer Picture : register(b1) {
+    float4 place;    // where the device's picture goes, in pixels
+    float2 window;
+    float pixel;     // how many pixels each of its own takes
+    float unused;
+};
+
+Texture2D picture : register(t0);
+
+float4 vs_picture(uint id : SV_VertexID) : SV_Position {
+    float2 p = (place.xy + float2(id & 1, id >> 1) * place.zw) / window;
+    return float4(p * float2(2, -2) + float2(-1, 1), 0, 1);
+}
+
+float4 ps_picture(float4 at : SV_Position) : SV_Target {
+    return picture.Load(int3((at.xy - place.xy) / pixel, 0));
+}

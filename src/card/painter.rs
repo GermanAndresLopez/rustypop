@@ -1,30 +1,31 @@
-//! Draws the whole card into a texture: its body and shadow, the device, the text and the level.
+//! Draws the whole card into a texture. Everything that does not move (body, shadow, text, level) is drawn once and kept; each frame is a
+//! copy of it with the device on top.
 
 use windows::Win32::Foundation::RECT;
-use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT};
+use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F, D2D1_COMPOSITE_MODE_SOURCE_OVER};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-    D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1Bitmap1, ID2D1SolidColorBrush,
+    CLSID_D2D1Shadow, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_PROPERTY_TYPE_FLOAT, D2D1_ROUNDED_RECT, D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1SolidColorBrush,
 };
-use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_CONSTANT_BUFFER, D3D11_VIEWPORT, ID3D11Buffer, ID3D11PixelShader, ID3D11RenderTargetView, ID3D11Texture2D, ID3D11VertexShader};
-use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-    DWRITE_WORD_WRAPPING_NO_WRAP, IDWriteTextFormat,
+use windows::Win32::Graphics::Direct3D::{D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC, D3D11_VIEWPORT, ID3D11BlendState, ID3D11Buffer, ID3D11PixelShader,
+    ID3D11RenderTargetView, ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN;
-use windows::Win32::Graphics::Dxgi::IDXGISurface;
-use windows::core::{HSTRING, Interface, Result, w};
+use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL, IDWriteTextFormat};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::core::{HSTRING, Result};
+use windows_numerics::Vector2;
 
-use super::gpu::{Gpu, given};
+use super::gpu::{Gpu, bitmap, given, text_format};
 use super::models::Kind;
 use super::scene::{Scene, Shot};
 use super::{Area, Content, Layout, MARGIN, Skin};
+use crate::config::ModelStyle;
 use crate::look::Color;
 
-/// Used when the font of the look is not on this PC.
-const FALLBACK_FONT: &str = "Segoe UI";
+/// The retro style is drawn with no more lines than this and then enlarged.
+const RETRO_LINES: u32 = 150;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -37,6 +38,15 @@ struct Body {
     shadows: [f32; 2],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Picture {
+    place: [f32; 4],
+    window: [f32; 2],
+    pixel: f32,
+    unused: f32,
+}
+
 fn straight(c: Color) -> [f32; 4] {
     [c.r, c.g, c.b, c.a].map(|v| v as f32 / 255.0)
 }
@@ -44,6 +54,7 @@ fn straight(c: Color) -> [f32; 4] {
 /// What a card looks like: everything the painter needs besides the moment.
 pub struct Card<'a> {
     pub kind: Kind,
+    pub model_style: ModelStyle,
     pub content: &'a Content,
     pub layout: Layout,
     pub skin: Skin,
@@ -52,161 +63,254 @@ pub struct Card<'a> {
     pub scale: f32,
 }
 
+type Line = (HSTRING, IDWriteTextFormat);
+
 pub struct Painter {
     scene: Scene,
-    picture: ID2D1Bitmap1,
-    vs: ID3D11VertexShader,
-    ps: ID3D11PixelShader,
-    constants: ID3D11Buffer,
-    body: Body,
+    picture: ID3D11ShaderResourceView,
+    /// The card without the device.
+    still: ID3D11Texture2D,
+    size: [u32; 2],
+    vs_body: ID3D11VertexShader,
+    ps_body: ID3D11PixelShader,
+    vs_picture: ID3D11VertexShader,
+    ps_picture: ID3D11PixelShader,
+    over: ID3D11BlendState,
+    body: ID3D11Buffer,
+    placed: ID3D11Buffer,
+    rect: [f32; 4],
     layout: Layout,
     skin: Skin,
     scale: f32,
-    title: (HSTRING, IDWriteTextFormat),
-    state: (HSTRING, IDWriteTextFormat),
-    level: Option<(HSTRING, IDWriteTextFormat, f32, bool)>,
+    title: Line,
+    state: Line,
+    level: Option<(Line, f32, bool)>,
     brush: ID2D1SolidColorBrush,
 }
 
-/// A texture as something Direct2D draws from or on.
-fn bitmap(gpu: &Gpu, texture: &ID3D11Texture2D, scale: f32, target: bool) -> Result<ID2D1Bitmap1> {
-    let props = D2D1_BITMAP_PROPERTIES1 {
-        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_UNKNOWN, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
-        dpiX: 96.0 * scale,
-        dpiY: 96.0 * scale,
-        bitmapOptions: if target { D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW } else { D2D1_BITMAP_OPTIONS_NONE },
-        ..Default::default()
+macro_rules! shader {
+    ($name:literal) => {
+        include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".cso"))
     };
-    // SAFETY: the texture is of the device Direct2D was made for; the bitmap keeps it alive.
-    unsafe { gpu.d2d.CreateBitmapFromDxgiSurface(&texture.cast::<IDXGISurface>()?, Some(&props)) }
-}
-
-fn text_format(gpu: &Gpu, font: &str, weight: DWRITE_FONT_WEIGHT, size: f32, centered: bool) -> Result<IDWriteTextFormat> {
-    // SAFETY: calls on live objects; the strings outlive them.
-    unsafe {
-        let mut fonts = None;
-        gpu.dwrite.GetSystemFontCollection(&mut fonts, false)?;
-        let (mut index, mut found) = (0, false.into());
-        given(fonts)?.FindFamilyName(&HSTRING::from(font), &mut index, &mut found)?;
-        let font = if found.as_bool() { font } else { FALLBACK_FONT };
-        let f = gpu.dwrite.CreateTextFormat(&HSTRING::from(font), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
-        f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-        f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-        f.SetTextAlignment(if centered { DWRITE_TEXT_ALIGNMENT_CENTER } else { DWRITE_TEXT_ALIGNMENT_LEADING })?;
-        // A long name ends in dots.
-        let dots = gpu.dwrite.CreateEllipsisTrimmingSign(&f)?;
-        f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 }, &dots)?;
-        Ok(f)
-    }
 }
 
 impl Painter {
     pub fn new(gpu: &Gpu, card: &Card) -> Result<Painter> {
         let l = card.layout;
         let px = |v: f32| (v * card.scale).round();
-        let scene = Scene::new(gpu, card.kind, [px(l.model[2]) as u32, px(l.model[3]) as u32])?;
+        let rect = [px(MARGIN[0]), px(MARGIN[1]), px(l.size[0]), px(l.size[1])];
+        // Whole pixels of the retro style, each as large as `pixel` of the screen's.
+        let view = [px(l.model[2]) as u32, px(l.model[3]) as u32];
+        let pixel = if card.model_style == ModelStyle::Retro { view[1].div_ceil(RETRO_LINES) } else { 1 };
+        let scene = Scene::new(gpu, card.kind, card.model_style, card.skin.ink, view.map(|v| v / pixel))?;
         let format = |weight, size| text_format(gpu, card.font, weight, size, l.centered);
-        let level = match &card.content.level {
-            Some(v) => Some((HSTRING::from(&v.text), format(DWRITE_FONT_WEIGHT_SEMI_BOLD, l.level_font)?, v.filled.clamp(0.0, 1.0), v.low)),
-            None => None,
+        let size = card.window_size();
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: size[0],
+            Height: size[1],
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+            ..Default::default()
         };
-        let (mut vs, mut ps) = (None, None);
-        // SAFETY: the bytecode was made by build.rs for these stages.
+        let (mut vs_body, mut ps_body, mut vs_picture, mut ps_picture, mut still, mut picture) = (None, None, None, None, None, None);
+        let d = &gpu.device;
+        // SAFETY: the bytecode was made by build.rs for these stages; the descriptions outlive their calls.
         let brush = unsafe {
-            gpu.device.CreateVertexShader(include_bytes!(concat!(env!("OUT_DIR"), "/vs_card.cso")), None, Some(&mut vs))?;
-            gpu.device.CreatePixelShader(include_bytes!(concat!(env!("OUT_DIR"), "/ps_card.cso")), None, Some(&mut ps))?;
+            d.CreateVertexShader(shader!("vs_card"), None, Some(&mut vs_body))?;
+            d.CreatePixelShader(shader!("ps_card"), None, Some(&mut ps_body))?;
+            d.CreateVertexShader(shader!("vs_picture"), None, Some(&mut vs_picture))?;
+            d.CreatePixelShader(shader!("ps_picture"), None, Some(&mut ps_picture))?;
+            d.CreateTexture2D(&desc, None, Some(&mut still))?;
+            d.CreateShaderResourceView(&scene.picture, None, Some(&mut picture))?;
             gpu.d2d.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?
         };
-        Ok(Painter {
-            picture: bitmap(gpu, &scene.picture, card.scale, false)?,
+        let place = [rect[0] + px(l.model[0]), rect[1] + px(l.model[1]), (view[0] / pixel * pixel) as f32, (view[1] / pixel * pixel) as f32];
+        let line = |text: &str, weight, size| Ok::<Line, windows::core::Error>((HSTRING::from(text), format(weight, size)?));
+        let painter = Painter {
+            over: gpu.blend(true)?,
             scene,
-            vs: given(vs)?,
-            ps: given(ps)?,
-            constants: gpu.constants::<Body>(D3D11_BIND_CONSTANT_BUFFER)?,
-            body: Body {
-                rect: [px(MARGIN[0]), px(MARGIN[1]), px(l.size[0]), px(l.size[1])],
-                fill: straight(card.skin.fill),
-                edge: straight(card.skin.edge),
-                radius: l.radius * card.scale,
-                scale: card.scale,
-                shadows: card.skin.shadows,
-            },
+            picture: given(picture)?,
+            still: given(still)?,
+            size,
+            vs_body: given(vs_body)?,
+            ps_body: given(ps_body)?,
+            vs_picture: given(vs_picture)?,
+            ps_picture: given(ps_picture)?,
+            body: gpu.constants::<Body>(D3D11_BIND_CONSTANT_BUFFER)?,
+            placed: gpu.filled(&[Picture { place, window: size.map(|v| v as f32), pixel: pixel as f32, unused: 0.0 }], D3D11_BIND_CONSTANT_BUFFER)?,
+            rect,
             layout: l,
             skin: card.skin,
             scale: card.scale,
-            title: (HSTRING::from(&card.content.title), format(DWRITE_FONT_WEIGHT_SEMI_BOLD, l.title_font)?),
-            state: (HSTRING::from(&card.content.state), format(DWRITE_FONT_WEIGHT_MEDIUM, l.state_font)?),
-            level,
+            title: line(&card.content.title, DWRITE_FONT_WEIGHT_SEMI_BOLD, l.title_font)?,
+            state: line(&card.content.state, DWRITE_FONT_WEIGHT_MEDIUM, l.state_font)?,
+            level: match &card.content.level {
+                Some(v) => Some((line(&v.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, l.level_font)?, v.filled.clamp(0.0, 1.0), v.low)),
+                None => None,
+            },
             brush,
-        })
+        };
+        painter.prepare(gpu, 0.0)?;
+        Ok(painter)
     }
 
-    /// Draws one moment. `target` has the size of the layout's window.
-    pub fn paint(&self, gpu: &Gpu, target: &ID3D11Texture2D, size: [u32; 2], shot: Shot) -> Result<()> {
-        self.scene.render(gpu, shot);
-        gpu.update(&self.constants, &self.body);
+    /// The glass behind the card cannot be had: from now on the card has its own background.
+    pub fn without_glass(&mut self, gpu: &Gpu) -> Result<()> {
+        self.skin = self.skin.without_glass();
+        self.prepare(gpu, 0.0)
+    }
+
+    /// Draws all that stays the same from frame to frame. `close`: how much of the close button is seen.
+    pub fn prepare(&self, gpu: &Gpu, close: f32) -> Result<()> {
+        let s = &self.skin;
+        let body = Body { rect: self.rect, fill: straight(s.fill), edge: straight(s.edge), radius: self.layout.radius * self.scale, scale: self.scale, shadows: s.shadows };
+        gpu.update(&self.body, &body);
         let (c, d) = (&gpu.context, &gpu.d2d);
-        let l = &self.layout;
-        // SAFETY: everything bound or drawn belongs to `gpu` and outlives the calls; the target is let go before it is presented.
+        // SAFETY: everything bound or drawn belongs to `gpu` and outlives the calls; the target is let go at the end.
         unsafe {
             let mut view: Option<ID3D11RenderTargetView> = None;
-            gpu.device.CreateRenderTargetView(target, None, Some(&mut view))?;
+            gpu.device.CreateRenderTargetView(&self.still, None, Some(&mut view))?;
+            let view = given(view)?;
             c.ClearState();
-            c.RSSetViewports(Some(&[D3D11_VIEWPORT { Width: size[0] as f32, Height: size[1] as f32, MaxDepth: 1.0, ..Default::default() }]));
-            c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            c.OMSetRenderTargets(Some(&[view]), None);
-            c.VSSetShader(&self.vs, None);
-            c.PSSetShader(&self.ps, None);
-            c.PSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
-            c.Draw(3, 0);
-            c.OMSetRenderTargets(None, None);
-
-            let surface = bitmap(gpu, target, self.scale, true)?;
-            d.SetDpi(96.0 * self.scale, 96.0 * self.scale);
-            d.SetTarget(&surface);
-            d.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            d.BeginDraw();
-            let origin = [self.body.rect[0] / self.scale, self.body.rect[1] / self.scale];
-            let rect = |a: Area| D2D_RECT_F { left: origin[0] + a[0], top: origin[1] + a[1], right: origin[0] + a[0] + a[2], bottom: origin[1] + a[1] + a[3] };
-            // Whole pixels, so that the picture is not blurred.
-            let snap = |v: f32| (v * self.scale).round() / self.scale;
-            let m = rect(l.model);
-            let (x, y, p) = (snap(m.left), snap(m.top), self.picture.GetSize());
-            let place = D2D_RECT_F { left: x, top: y, right: x + p.width, bottom: y + p.height };
-            d.DrawBitmap(&self.picture, Some(&place), 1.0, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None);
-
-            let ink = |color: Color, opacity: f32| {
-                let [r, g, b, a] = straight(color);
-                self.brush.SetColor(&D2D1_COLOR_F { r, g, b, a: a * opacity });
-            };
-            let text = |t: &(HSTRING, IDWriteTextFormat), a: Area| d.DrawText(&t.0, &t.1, &rect(a), &self.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
-            ink(self.skin.text, 1.0);
-            text(&self.title, l.title);
-            ink(self.skin.text, 0.72);
-            text(&self.state, l.state);
-            if let Some((words, format, filled, low)) = &self.level {
-                ink(self.skin.text, 1.0);
-                text(&(words.clone(), format.clone()), l.level);
-                let bar = |width: f32| {
-                    let r = l.bar[3] / 2.0;
-                    D2D1_ROUNDED_RECT { rect: rect([l.bar[0], l.bar[1], width, l.bar[3]]), radiusX: r, radiusY: r }
-                };
-                ink(self.skin.text, 0.16);
-                d.FillRoundedRectangle(&bar(l.bar[2]), &self.brush);
-                if *filled > 0.0 {
-                    ink(if *low { self.skin.danger } else { self.skin.level }, 1.0);
-                    d.FillRoundedRectangle(&bar((l.bar[2] * filled).max(l.bar[3])), &self.brush);
-                }
+            c.ClearRenderTargetView(&view, &[0.0; 4]);
+            if s.body {
+                c.RSSetViewports(Some(&[self.viewport()]));
+                c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                c.OMSetRenderTargets(Some(&[Some(view)]), None);
+                c.VSSetShader(&self.vs_body, None);
+                c.PSSetShader(&self.ps_body, None);
+                c.PSSetConstantBuffers(0, Some(&[Some(self.body.clone())]));
+                c.Draw(3, 0);
+                c.OMSetRenderTargets(None, None);
             }
-            let done = d.EndDraw(None, None);
+
+            d.SetDpi(96.0 * self.scale, 96.0 * self.scale);
+            d.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let target = bitmap(gpu, &self.still, self.scale, true)?;
+            let done = if s.body {
+                d.SetTarget(&target);
+                d.BeginDraw();
+                self.words(gpu, close);
+                d.EndDraw(None, None)
+            } else {
+                // Without a background the text brings its own soft shadow, to be read on any wallpaper.
+                let words = d.CreateCommandList()?;
+                d.SetTarget(&words);
+                d.BeginDraw();
+                self.words(gpu, close);
+                d.EndDraw(None, None)?;
+                words.Close()?;
+                let shadow = d.CreateEffect(&CLSID_D2D1Shadow)?;
+                shadow.SetInput(0, &words, true);
+                shadow.SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &2.6f32.to_ne_bytes())?;
+                let shadow = shadow.GetOutput()?;
+                d.SetTarget(&target);
+                d.BeginDraw();
+                for dy in [0.0, 1.0] {
+                    d.DrawImage(&shadow, Some(&Vector2 { X: 0.0, Y: dy }), None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                }
+                d.DrawImage(&words, None, None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                d.EndDraw(None, None)
+            };
             d.SetTarget(None);
             done
         }
     }
 
+    /// The text, the level and the close button.
+    ///
+    /// # Safety
+    /// Between `BeginDraw` and `EndDraw` of the Direct2D context.
+    unsafe fn words(&self, gpu: &Gpu, close: f32) {
+        let (d, l, s) = (&gpu.d2d, &self.layout, &self.skin);
+        let origin = [self.rect[0] / self.scale, self.rect[1] / self.scale];
+        let rect = |a: Area| D2D_RECT_F { left: origin[0] + a[0], top: origin[1] + a[1], right: origin[0] + a[0] + a[2], bottom: origin[1] + a[1] + a[3] };
+        // SAFETY: the caller has begun the drawing; everything used belongs to this device.
+        unsafe {
+            let ink = |color: Color, opacity: f32| {
+                let [r, g, b, a] = straight(color);
+                self.brush.SetColor(&D2D1_COLOR_F { r, g, b, a: a * opacity });
+            };
+            let text = |t: &Line, a: Area| d.DrawText(&t.0, &t.1, &rect(a), &self.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+            ink(s.text, 1.0);
+            text(&self.title, l.title);
+            ink(s.text, if s.body { 0.72 } else { 0.92 });
+            text(&self.state, l.state);
+            if let Some((words, filled, low)) = &self.level {
+                ink(s.text, 1.0);
+                text(words, l.level);
+                let bar = |width: f32| {
+                    let r = l.bar[3] / 2.0;
+                    D2D1_ROUNDED_RECT { rect: rect([l.bar[0], l.bar[1], width, l.bar[3]]), radiusX: r, radiusY: r }
+                };
+                ink(s.text, if s.body { 0.16 } else { 0.4 });
+                d.FillRoundedRectangle(&bar(l.bar[2]), &self.brush);
+                if *filled > 0.0 {
+                    ink(if *low { s.danger } else { s.level }, 1.0);
+                    d.FillRoundedRectangle(&bar((l.bar[2] * filled).max(l.bar[3])), &self.brush);
+                }
+            }
+            if close > 0.0 {
+                let [x, y, w, _] = l.close;
+                let at = |dx: f32, dy: f32| Vector2 { X: origin[0] + x + w / 2.0 + dx, Y: origin[1] + y + w / 2.0 + dy };
+                ink(s.text, if s.body { 0.12 } else { 0.35 } * close);
+                d.FillEllipse(&D2D1_ELLIPSE { point: at(0.0, 0.0), radiusX: w / 2.0, radiusY: w / 2.0 }, &self.brush);
+                ink(s.text, 0.75 * close);
+                let k = w * 0.16;
+                d.DrawLine(at(-k, -k), at(k, k), &self.brush, 1.6, None);
+                d.DrawLine(at(-k, k), at(k, -k), &self.brush, 1.6, None);
+            }
+        }
+    }
+
+    fn viewport(&self) -> D3D11_VIEWPORT {
+        D3D11_VIEWPORT { Width: self.size[0] as f32, Height: self.size[1] as f32, MaxDepth: 1.0, ..Default::default() }
+    }
+
+    /// Draws one moment. `target` has the size of the layout's window.
+    pub fn paint(&self, gpu: &Gpu, target: &ID3D11Texture2D, shot: Shot) -> Result<()> {
+        self.scene.render(gpu, shot)?;
+        let c = &gpu.context;
+        // SAFETY: everything bound or copied belongs to `gpu`; both textures have the same size and format.
+        unsafe {
+            let mut view: Option<ID3D11RenderTargetView> = None;
+            gpu.device.CreateRenderTargetView(target, None, Some(&mut view))?;
+            c.ClearState();
+            c.CopyResource(target, &self.still);
+            c.RSSetViewports(Some(&[self.viewport()]));
+            c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            c.OMSetRenderTargets(Some(&[view]), None);
+            c.OMSetBlendState(&self.over, None, u32::MAX);
+            c.VSSetShader(&self.vs_picture, None);
+            c.PSSetShader(&self.ps_picture, None);
+            let placed = [Some(self.placed.clone())];
+            c.VSSetConstantBuffers(1, Some(&placed));
+            c.PSSetConstantBuffers(1, Some(&placed));
+            c.PSSetShaderResources(0, Some(&[Some(self.picture.clone())]));
+            c.Draw(4, 0);
+            // Nothing stays bound: the picture is drawn into again with the next frame.
+            c.ClearState();
+        }
+        Ok(())
+    }
+
     /// The card's rectangle inside the window, in pixels.
     pub fn card_rect(&self) -> RECT {
-        let [x, y, w, h] = self.body.rect.map(|v| v as i32);
+        let [x, y, w, h] = self.rect.map(|v| v as i32);
         RECT { left: x, top: y, right: x + w, bottom: y + h }
+    }
+
+    pub fn has_glass(&self) -> bool {
+        self.skin.glass
+    }
+}
+
+impl Card<'_> {
+    /// The window's size in pixels.
+    pub fn window_size(&self) -> [u32; 2] {
+        self.layout.window_size().map(|v| (v * self.scale).ceil() as u32)
     }
 }

@@ -19,6 +19,14 @@ pub struct Args {
     pub style: Option<String>,
     pub size: Option<String>,
     pub scale: Option<String>,
+    /// The model's style and the sound, in place of those of the settings.
+    pub model: Option<String>,
+    pub sound: Option<String>,
+    pub position: Option<String>,
+    /// The card for a device that goes away.
+    pub leaving: bool,
+    /// `--place`: a card to drag to the place where cards shall appear.
+    pub place: bool,
 }
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
@@ -37,6 +45,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
             "--style" => out.style = value(),
             "--size" => out.size = value(),
             "--scale" => out.scale = value(),
+            "--model" => out.model = value(),
+            "--sound" => out.sound = value(),
+            "--position" => out.position = value(),
+            "--leaving" => out.leaving = true,
+            "--place" => out.place = true,
             "--uninstall" => out.uninstall = true,
             "--startup" => out.startup = true,
             // `--settings` is what a plain start does too: both open the settings.

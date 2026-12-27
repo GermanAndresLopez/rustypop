@@ -11,6 +11,21 @@ pub fn ease_out(x: f32) -> f32 {
     1.0 - (1.0 - unit(x)).powi(4)
 }
 
+/// Soft at both ends.
+pub fn ease_in_out(x: f32) -> f32 {
+    let x = unit(x);
+    if x < 0.5 { 8.0 * x.powi(4) } else { 1.0 - (-2.0 * x + 2.0).powi(4) / 2.0 }
+}
+
+/// How far a part on a real spring has come `x` seconds after it was let go: it overshoots a little and settles at 1.
+pub fn settle(x: f32, damping: f32, speed: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    let ring = speed * (1.0 - damping * damping).sqrt();
+    1.0 - (-damping * speed * x).exp() * ((ring * x).cos() + damping * speed / ring * (ring * x).sin())
+}
+
 /// Time as the model lives it: it slows down after 4 s and stands still near 5.4 s, so that nothing is left to draw.
 pub fn model_time(t: f32) -> f32 {
     if t < 4.0 { t } else { 4.0 + 1.4 * (1.0 - ((4.0 - t) / 1.4).exp()) }
@@ -24,21 +39,23 @@ pub const FINAL: f32 = 6.0;
 pub struct Spring {
     pub value: f32,
     pub target: f32,
-    speed: f32,
+    pub speed: f32,
     /// Seconds: how quickly it answers.
     pub response: f32,
+    /// 1 arrives without going too far, less swings.
+    pub damping: f32,
 }
 
 impl Spring {
     pub fn new(value: f32, response: f32) -> Spring {
-        Spring { value, target: value, speed: 0.0, response }
+        Spring { value, target: value, speed: 0.0, response, damping: 1.0 }
     }
 
     pub fn step(&mut self, dt: f32) -> f32 {
         const STEPS: u32 = 4;
         let (w, h) = (2.0 * PI / self.response, dt / STEPS as f32);
         for _ in 0..STEPS {
-            self.speed += (-w * w * (self.value - self.target) - 2.0 * w * self.speed) * h;
+            self.speed += (-w * w * (self.value - self.target) - 2.0 * self.damping * w * self.speed) * h;
             self.value += self.speed * h;
         }
         self.value
