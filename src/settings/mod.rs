@@ -33,6 +33,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
+#[cfg(debug_assertions)]
+use windows::core::Interface;
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
 pub use pages::{Ask, Page};
@@ -136,6 +138,8 @@ struct Panel {
     due: bool,
     lost: u32,
     drawn: u32,
+    /// Seconds between two pictures, when it is not a window that is drawn but a film.
+    step: Option<f32>,
     /// The language of the window's title.
     shown_lang: Lang,
     field: Option<Field>,
@@ -171,6 +175,7 @@ impl Panel {
             due: true,
             lost: 0,
             drawn: 0,
+            step: None,
             field: None,
             ask,
         };
@@ -228,7 +233,7 @@ impl Panel {
 
     fn draw(&mut self) -> Result<()> {
         let now = Instant::now();
-        let dt = (now - self.last).as_secs_f32().min(0.05);
+        let dt = self.step.unwrap_or_else(|| (now - self.last).as_secs_f32().min(0.05));
         self.last = now;
         let only_card = self.preview.playing && self.m.spec().is_some() && !self.due && self.events.is_empty() && !self.ui.moving;
         self.due = false;
@@ -758,14 +763,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
 
 /// Draws a page into a file, without a window. With `detail` the first thing of its list is open. The devices are made up.
 pub fn picture(page: Page, detail: bool, start: Start, settings: Settings, scale: f32, scroll: f32, out: &Path) -> Result<()> {
-    let of = |key: &str, name: &str, kind, connected, battery| Seen { connected, device: Device { key: key.into(), name: Some(name.into()), kind, bluetooth: true, battery, ..Device::default() } };
-    let seen = vec![
-        of("1", "Wireless Controller", Kind::Gamepad, true, Some(70)),
-        of("2", "BT5.4 Mouse", Kind::Mouse, true, None),
-        of("3", "Buds", Kind::Buds, false, None),
-        of("4", "Phone", Kind::Phone, false, None),
-    ];
-    let mut m = model(start, settings, seen, &Monitor { work: RECT { right: 1920, bottom: 1032, ..Default::default() }, dpi: 96 });
+    let mut m = model(start, settings, made_up_devices(), &Monitor { work: RECT { right: 1920, bottom: 1032, ..Default::default() }, dpi: 96 });
     m.page = page;
     m.detail = detail.then(|| if page == Page::Kinds { pages::Detail::Kind(Kind::Headset) } else { pages::Detail::Device("1".into()) });
     let size = SIZE.map(|v| (v * scale) as u32);
@@ -778,4 +776,65 @@ pub fn picture(page: Page, detail: bool, start: Start, settings: Settings, scale
         panel.draw()?;
         panel.draw()
     })
+}
+
+fn made_up_devices() -> Vec<Seen> {
+    let of = |key: &str, name: &str, kind, connected, battery| Seen { connected, device: Device { key: key.into(), name: Some(name.into()), kind, bluetooth: true, battery, ..Device::default() } };
+    vec![
+        of("1", "Wireless Controller", Kind::Gamepad, true, Some(70)),
+        of("2", "Travel Mouse", Kind::Mouse, true, None),
+        of("3", "Buds", Kind::Buds, false, None),
+        of("4", "Phone", Kind::Phone, false, None),
+    ]
+}
+
+/// What the mouse does in a film of the settings: at this second it clicks here (logical pixels).
+#[cfg(debug_assertions)]
+pub type Click = (f32, [f32; 2]);
+
+/// The settings while somebody uses them, without a window: `each` gets every picture.
+#[cfg(debug_assertions)]
+pub fn film(start: Start, settings: Settings, (scale, frames, step): (f32, u32, f32), clicks: &[Click], mut each: impl FnMut(Vec<u8>, [u32; 2])) -> Result<()> {
+    use crate::card::picture::Canvas;
+    let m = model(start, settings, made_up_devices(), &Monitor { work: RECT { right: 1920, bottom: 1032, ..Default::default() }, dpi: 96 });
+    let size = SIZE.map(|v| (v * scale) as u32);
+    let mut panel = Panel::new(m, None, size, scale, false, Box::new(|_| {}))?;
+    let canvas = Canvas::new(&panel.ui.gpu, size)?;
+    panel.target = Some(bitmap(&panel.ui.gpu, &canvas.target, scale, true)?);
+    panel.step = Some(step);
+    let mut mouse = [SIZE[0] * 0.62, SIZE[1] * 0.93];
+    let mut done = 0;
+    for i in 0..frames {
+        let now = i as f32 * step;
+        if let Some((at, to)) = clicks.get(done) {
+            // It is on its way for the last 0.6 seconds, and slows down where it goes.
+            if *at - now < 0.6 {
+                mouse = [0, 1].map(|k| mouse[k] + (to[k] - mouse[k]) * (step * 9.0).min(1.0));
+            }
+            if now >= *at {
+                mouse = *to;
+                panel.events.extend([Event::Move(to[0], to[1]), Event::Down(to[0], to[1]), Event::Up(to[0], to[1])]);
+                done += 1;
+            } else {
+                panel.events.push_back(Event::Move(mouse[0], mouse[1]));
+            }
+        }
+        panel.due = true;
+        panel.draw()?;
+        // The mouse, which in a window is Windows' own.
+        let d = panel.ui.gpu.d2d.clone();
+        // SAFETY: calls on live objects; the drawing that is begun is ended.
+        unsafe {
+            d.SetTarget(panel.target.as_ref().map(|t| t.cast::<windows::Win32::Graphics::Direct2D::ID2D1Image>()).transpose()?.as_ref());
+            d.BeginDraw();
+            let clicked = clicks.iter().any(|c| (0.0..0.25).contains(&(now - c.0)));
+            let c = |v| crate::look::Color { r: v, g: v, b: v, a: 255 };
+            panel.ui.dot(mouse[0], mouse[1], if clicked { 13.0 } else { 9.0 }, c(0), 0.35);
+            panel.ui.dot(mouse[0], mouse[1], if clicked { 11.0 } else { 7.0 }, c(255), 0.85);
+            d.EndDraw(None, None)?;
+            d.SetTarget(None);
+        }
+        each(canvas.pixels(&panel.ui.gpu)?, size);
+    }
+    Ok(())
 }

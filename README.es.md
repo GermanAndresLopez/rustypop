@@ -1,0 +1,134 @@
+<div align="center">
+
+<img src="assets/rustypop-256.png" width="112" alt="Logo de RustyPop">
+
+# RustyPop
+
+**Una tarjeta 3D animada para cada aparato que conectas.**
+
+![Rust](https://img.shields.io/badge/hecho_en-Rust-B7410E?logo=rust) ![Windows](https://img.shields.io/badge/Windows-10_%7C_11-0078D4) ![MIT](https://img.shields.io/badge/licencia-MIT-3DA639)
+
+[English](README.md) · **Español**
+
+<img src="assets/es/cards.gif" width="560" alt="Tarjetas de auriculares, un mando, una memoria USB, un teclado y un teléfono que entran y salen">
+
+</div>
+
+Conecta tus auriculares, un mando, una memoria USB o un ratón y durante unos segundos aparece una pequeña tarjeta: un modelo 3D en movimiento,
+el nombre y, si el aparato lo informa, la batería o el espacio libre. Después desaparece, junto con todo lo que necesitaba.
+
+RustyPop es un complemento de [rustyfiles](https://github.com/gelenmedya/rustyfiles) y sigue su aspecto. También funciona solo.
+
+## Hecho en Rust y ligero para tu PC
+
+RustyPop es Rust nativo que habla directamente con Windows: sin navegador incrustado, sin Electron, sin .NET y sin nada más que instalar. El 3D lo
+dibuja su propio motor sobre Direct3D 11.
+
+| | Medido |
+|---|---|
+| Esperando junto al reloj | **4,5 MB** de memoria, **0 ms de procesador en 20 s** |
+| Mientras se ve una tarjeta | 21 MB más, cerca del 3 % del procesador y el 15 % de la gráfica integrada, hasta 60 cuadros por segundo |
+| Después de la tarjeta | vuelve a 5 MB: la tarjeta es un proceso aparte que termina |
+| Con los ajustes abiertos | 32 MB más, sin gastar procesador si nada se mueve |
+| Descarga | 0,8 MB, un solo exe |
+
+<sub>Versión final en Windows 10, Intel Core i5-6200U con su gráfica integrada, memoria privada. El porcentaje es sobre todos los núcleos del procesador.</sub>
+
+Por qué se mantiene tan pequeño: Windows avisa a RustyPop cuando algo se conecta, así que no pregunta una y otra vez. Nada de 3D está cargado
+mientras no hay una tarjeta. Los modelos y los sonidos se calculan con código, no se cargan de archivos.
+
+## Cuatro estilos
+
+<div align="center"><img src="assets/es/styles.gif" width="836" alt="Los mismos aparatos en Premium, Retro, Arcilla y Holograma, en movimiento"></div>
+
+Elige uno para todos los aparatos, para un tipo de aparato o solo para uno de los tuyos.
+
+### Premium: materiales reales
+
+<img src="assets/es/devices-premium.png" alt="Los 15 aparatos en el estilo Premium">
+
+<details><summary>Sus ajustes</summary><br><img src="assets/es/settings-premium.png" alt="Los ajustes con Premium elegido"></details>
+
+### Retro: como una consola antigua
+
+<img src="assets/es/devices-retro.png" alt="Los 15 aparatos en el estilo Retro">
+
+<details><summary>Sus ajustes</summary><br><img src="assets/es/settings-retro.png" alt="Los ajustes con Retro elegido"></details>
+
+### Arcilla: suave y mate
+
+<img src="assets/es/devices-clay.png" alt="Los 15 aparatos en el estilo Arcilla">
+
+<details><summary>Sus ajustes</summary><br><img src="assets/es/settings-clay.png" alt="Los ajustes con Arcilla elegido"></details>
+
+### Holograma: líneas de luz
+
+<img src="assets/es/devices-hologram.png" alt="Los 15 aparatos en el estilo Holograma">
+
+<details><summary>Sus ajustes</summary><br><img src="assets/es/settings-hologram.png" alt="Los ajustes con Holograma elegido"></details>
+
+## Fondos y tamaños
+
+Claro, oscuro, negro, cristal o sin fondo: solo el aparato y su texto. *Automático* sigue a rustyfiles o a Windows. El cristal curva y esmerila lo que hay
+detrás de la tarjeta; no sale en la imagen porque Windows lo deja fuera de las capturas.
+
+<img src="assets/es/backgrounds.png" alt="Los fondos Claro, Oscuro, Negro y Sin fondo">
+
+Una tarjeta compacta o una grande, y cada una en el tamaño que prefieras:
+
+<img src="assets/es/sizes.png" alt="La tarjeta compacta y la grande">
+
+## Ajustes
+
+<div align="center"><img src="assets/es/settings.gif" width="799" alt="Recorriendo los estilos y los fondos con la vista previa"></div>
+
+Cada cambio se ve al momento en una vista previa en vivo.
+
+| | |
+|---|---|
+| <img src="assets/es/settings-position.png" alt="Posición"> **Posición**: seis lugares, o arrastra la tarjeta al tuyo | <img src="assets/es/settings-sounds.png" alt="Sonidos"> **Sonidos**: una galería de entrada y otra de salida |
+| <img src="assets/es/settings-type.png" alt="Tipos de aparato"> **Tipos de aparato**: estilo, color y sonido para cada tipo | <img src="assets/es/settings-device.png" alt="Un aparato"> **Mis dispositivos**: nombre, modelo, estilo y sonido para cada uno |
+| <img src="assets/es/introduction.png" alt="Presentación"> **La primera vez**: elige tu idioma | <img src="assets/es/settings-general.png" alt="General"> **General**: inicio, idioma, avisos de batería y animación |
+
+## Instalar
+
+- **Desde rustyfiles** (1.3.4 o posterior, que comparte su aspecto con los complementos), cuando RustyPop esté en su lista:
+  *Configuración › Complementos › Tienda de complementos › RustyPop › Instalar*.
+- **Solo**: descarga el zip de las [publicaciones](../../releases), descomprímelo donde quieras y abre `rustypop.exe`. No está firmado, así que
+  Windows puede avisarte la primera vez.
+
+Necesita Windows 10 u 11 y un procesador Intel o AMD de 64 bits. RustyPop espera junto al reloj: un clic abre los ajustes y el clic derecho permite ver
+una demo, pausarlo o salir. Solo se inicia con Windows si tú lo activas.
+
+**Para quitarlo** usa *Quitar* en rustyfiles, o ejecuta `rustypop.exe --uninstall` y borra la carpeta. Tus ajustes quedan en `%APPDATA%\rustypop` hasta
+que los borres.
+
+## Lo que sabe y lo que no
+
+- **No usa la red**: sin telemetría, sin actualizaciones propias y sin anuncios. Los nombres de tus aparatos no salen del PC ni se escriben en el registro.
+- Sin permisos de administrador, sin controladores y sin servicios. Solo lee lo que los aparatos informan a Windows y nunca escribe en ellos.
+- La batería aparece solo si el aparato le dice a Windows cuánta queda; RustyPop nunca la adivina. Muchos aparatos con receptor inalámbrico no lo dicen.
+- Si Windows no dice qué tipo de aparato es, sale un modelo genérico y puedes elegir el correcto.
+- No sale ninguna tarjeta mientras haya un programa a pantalla completa, una presentación o las horas de silencio de Windows, ni tampoco después.
+- Los ratones y teclados que se apagan para ahorrar energía no muestran una tarjeta cada vez que despiertan.
+
+Límites conocidos: los ajustes aún no funcionan con lectores de pantalla, aunque el teclado llega a todo. No se ha probado en Windows para ARM.
+
+## Ayuda a traducirlo
+
+Cada idioma es un solo archivo en [`lang/`](lang/README.md). Copia `es.json`, traduce el lado derecho y abre un pull request: no hay que tocar código.
+
+## Compilarlo
+
+Con [Rust](https://rustup.rs) y las Build Tools de C++ de Microsoft:
+
+```powershell
+cargo test
+.\package.ps1        # el zip, en dist\
+cargo run -- --demo buds
+cargo run -- --film assets   # vuelve a dibujar todas las imágenes de esta página
+```
+
+## Licencia
+
+[MIT](LICENSE). HyperGlass viene de rustyfiles; mira [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

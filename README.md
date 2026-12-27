@@ -1,0 +1,133 @@
+<div align="center">
+
+<img src="assets/rustypop-256.png" width="112" alt="RustyPop's logo">
+
+# RustyPop
+
+**An animated 3D card for every device you connect.**
+
+![Rust](https://img.shields.io/badge/written_in-Rust-B7410E?logo=rust) ![Windows](https://img.shields.io/badge/Windows-10_%7C_11-0078D4) ![MIT](https://img.shields.io/badge/license-MIT-3DA639)
+
+**English** · [Español](README.es.md)
+
+<img src="assets/en/cards.gif" width="560" alt="Cards of earbuds, a gamepad, a USB drive, a keyboard and a phone come and go">
+
+</div>
+
+Connect your earbuds, a gamepad, a USB drive or a mouse, and a small card appears for a few seconds: a 3D model that moves, the name, and the
+battery or the free space where the device reports it. Then it is gone, and so is everything it needed.
+
+RustyPop is an add-on for [rustyfiles](https://github.com/gelenmedya/rustyfiles) and follows its look. It also works alone.
+
+## Written in Rust, light on your PC
+
+RustyPop is native Rust that talks to Windows directly: no web view, no Electron, no .NET, nothing to install beside it. The 3D is drawn by the
+program's own renderer on Direct3D 11.
+
+| | Measured |
+|---|---|
+| Waiting beside the clock | **4.5 MB** of memory, **0 ms of processor time in 20 s** |
+| While a card is shown | 21 MB more, about 3 % of the processor and 15 % of the integrated graphics, up to 60 frames per second |
+| After the card | back to 5 MB: the card is a process of its own that ends |
+| While the settings are open | 32 MB more, no processor time when nothing moves |
+| Download | 0.8 MB, a single exe |
+
+<sub>Release build on Windows 10, Intel Core i5-6200U with its integrated graphics, private memory. The processor's share is of all its cores.</sub>
+
+Why it stays this small: Windows tells RustyPop when something connects, so nothing asks again and again. Nothing 3D is loaded while no card is
+shown. The models and sounds are computed by code, not loaded from files.
+
+## Four styles
+
+<div align="center"><img src="assets/en/styles.gif" width="836" alt="The same devices as Premium, Retro, Clay and Hologram, moving side by side"></div>
+
+Choose one for all devices, for a type of device, or for just one of yours.
+
+### Premium: real materials
+
+<img src="assets/en/devices-premium.png" alt="All 15 devices in the style Premium">
+
+<details><summary>Its settings</summary><br><img src="assets/en/settings-premium.png" alt="The settings with Premium chosen"></details>
+
+### Retro: like an old console
+
+<img src="assets/en/devices-retro.png" alt="All 15 devices in the style Retro">
+
+<details><summary>Its settings</summary><br><img src="assets/en/settings-retro.png" alt="The settings with Retro chosen"></details>
+
+### Clay: soft and matte
+
+<img src="assets/en/devices-clay.png" alt="All 15 devices in the style Clay">
+
+<details><summary>Its settings</summary><br><img src="assets/en/settings-clay.png" alt="The settings with Clay chosen"></details>
+
+### Hologram: lines of light
+
+<img src="assets/en/devices-hologram.png" alt="All 15 devices in the style Hologram">
+
+<details><summary>Its settings</summary><br><img src="assets/en/settings-hologram.png" alt="The settings with Hologram chosen"></details>
+
+## Backgrounds and sizes
+
+Light, dark, black, glass, or none at all: only the device and its text. *Automatic* follows rustyfiles, or Windows. Glass bends and frosts what is
+behind the card; it is not in the picture because Windows keeps it out of screenshots.
+
+<img src="assets/en/backgrounds.png" alt="The backgrounds Light, Dark, Black and None">
+
+A compact card or a large one, each as big as you like:
+
+<img src="assets/en/sizes.png" alt="The compact and the large card">
+
+## Settings
+
+<div align="center"><img src="assets/en/settings.gif" width="799" alt="Going through the styles and backgrounds with the live preview"></div>
+
+Every choice is shown at once in a live preview.
+
+| | |
+|---|---|
+| <img src="assets/en/settings-position.png" alt="Position"> **Position**: six places, or drag the card to your own | <img src="assets/en/settings-sounds.png" alt="Sounds"> **Sounds**: a gallery for arriving and for leaving |
+| <img src="assets/en/settings-type.png" alt="Device types"> **Device types**: style, colour and sound for each type | <img src="assets/en/settings-device.png" alt="One device"> **My devices**: a name, model, style and sound for each |
+| <img src="assets/en/introduction.png" alt="Introduction"> **The first time**: choose your language | <img src="assets/en/settings-general.png" alt="General"> **General**: start, language, battery warnings and animation |
+
+## Install
+
+- **From rustyfiles** (1.3.4 or later, which tells add-ons its look), once RustyPop is in its list: *Settings › Add-ons › RustyPop › Install*.
+- **Alone**: download the zip from the [releases](../../releases), unpack it where you like and start `rustypop.exe`. It is not signed, so
+  Windows may warn the first time.
+
+It needs Windows 10 or 11 on a 64-bit Intel or AMD processor. RustyPop waits beside the clock: a click opens the settings, a right click lets you see
+a demo, pause it or quit. It starts with Windows only if you turn that on.
+
+**To remove it** use rustyfiles' *Remove*, or run `rustypop.exe --uninstall` and delete the folder. Your settings stay in `%APPDATA%\rustypop` until
+you delete them.
+
+## What it knows, and what it does not
+
+- **No network**: no telemetry, no updates of its own, no ads. The names of your devices never leave your PC and are not written to the log.
+- No administrator rights, no drivers, no services. It only reads what devices report to Windows and never writes to them.
+- A battery appears only when the device tells Windows how much is left; RustyPop never guesses. Many devices with a wireless receiver do not tell.
+- When Windows does not say what kind of device it is, a generic model is shown, and you can choose the right one.
+- No card appears while a full-screen program, a presentation or Windows' quiet time is active, and none is shown later for it.
+- Mice and keyboards that switch off to save power do not get a card each time they wake up.
+
+Known limits: the settings do not support screen readers yet, though the keyboard reaches everything. Windows on ARM was not tried.
+
+## Help translate it
+
+Each language is one file in [`lang/`](lang/README.md). Copy `es.json`, translate the right side and open a pull request: no code to touch.
+
+## Build it
+
+With [Rust](https://rustup.rs) and Microsoft's C++ Build Tools:
+
+```powershell
+cargo test
+.\package.ps1        # the zip, in dist\
+cargo run -- --demo buds
+cargo run -- --film assets   # draws every picture on this page again
+```
+
+## Licence
+
+[MIT](LICENSE). HyperGlass comes from rustyfiles; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

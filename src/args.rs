@@ -27,6 +27,8 @@ pub struct Args {
     pub leaving: bool,
     /// With `--render settings`: which page.
     pub page: Option<String>,
+    /// `--film <folder>`, in builds for development: the pictures of the README.
+    pub film: Option<String>,
     /// `--place`: a card to drag to the place where cards shall appear.
     pub place: bool,
     /// `--card` and `--panel`: we are one of our own children (`child.rs`).
@@ -47,6 +49,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
             "--lang" => out.lang = value(),
             "--demo" => out.demo = value(),
             "--render" => out.render = value(),
+            "--film" => out.film = value(),
             "--out" => out.out = value(),
             "--time" => out.time = value(),
             "--style" => out.style = value(),

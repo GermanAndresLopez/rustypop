@@ -658,7 +658,7 @@ impl Ui {
         const SIZE: u32 = 232;
         if self.logo.is_none() {
             let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
-            let pixels = crate::icon::pixels(SIZE as usize);
+            let pixels = crate::logo::pixels(SIZE as usize);
             // SAFETY: as many bytes as the size and the length of a line say; they are copied.
             let made = unsafe { self.gpu.d2d.CreateBitmap(D2D_SIZE_U { width: SIZE, height: SIZE }, Some(pixels.as_ptr().cast()), SIZE * 4, &props) };
             self.logo = made.inspect_err(|e| log::warn!("the logo cannot be drawn: {e}")).ok();

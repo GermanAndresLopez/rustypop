@@ -359,9 +359,8 @@ fn introduction(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
         let b = ui.button_size(go);
         let b = [b[0].max(170.0), b[1]];
         if ui.button("begin", go, [middle - b[0] / 2.0, ui.y, b[0], b[1]], true) {
-            // Who only continues agrees with the language that was found.
-            m.speak(Some(m.lang));
-            (m.settings.welcomed, m.welcome, m.replay) = (true, true, true);
+            // Who has not chosen a language goes on with the one of rustyfiles or Windows, also when that changes.
+            (m.settings.welcomed, m.welcome, m.replay, m.dirty) = (true, true, true, true);
             ui.focus = None;
             ui.rewind();
             ui.forget_logo();

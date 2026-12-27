@@ -6,12 +6,15 @@ mod autostart;
 mod card;
 mod cards;
 mod child;
+#[cfg(debug_assertions)]
+mod film;
 mod config;
 mod devices;
 mod icon;
 mod instance;
 mod lang;
 mod logging;
+mod logo;
 mod look;
 mod paths;
 mod registry;
@@ -130,6 +133,10 @@ fn main() -> ExitCode {
     }
     if args.panel {
         return child::panel();
+    }
+    #[cfg(debug_assertions)]
+    if let Some(folder) = &args.film {
+        return film::make(folder.as_ref());
     }
     if args.demo.is_some() || args.render.is_some() || args.place || args.list_devices {
         return tools(&args);
