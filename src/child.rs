@@ -55,7 +55,7 @@ enum ToCard {
 
 #[derive(Serialize, Deserialize)]
 enum ToPanel {
-    Start { look: Box<Look>, lang: Lang, welcome: bool, seen: Vec<Seen> },
+    Start { look: Box<Look>, lang: Lang, seen: Vec<Seen> },
     Front,
     FileChanged,
     Look(Box<Look>, Lang),
@@ -171,10 +171,10 @@ impl Stage {
 pub struct Panel(Process);
 
 impl Panel {
-    pub fn open(look: &Look, lang: Lang, welcome: bool, ask: impl Fn(settings::Ask) + Send + 'static) -> std::io::Result<Panel> {
+    pub fn open(look: &Look, lang: Lang, ask: impl Fn(settings::Ask) + Send + 'static) -> std::io::Result<Panel> {
         let mut p = Panel(Process::start("--panel", ask)?);
         p.let_in_front();
-        p.0.tell(&ToPanel::Start { look: Box::new(look.clone()), lang, welcome, seen: devices::seen() })?;
+        p.0.tell(&ToPanel::Start { look: Box::new(look.clone()), lang, seen: devices::seen() })?;
         Ok(p)
     }
 
@@ -320,9 +320,9 @@ pub fn panel() -> ExitCode {
     let (send, receive) = channel();
     let listener = std::thread::Builder::new().name("listen".into()).spawn(move || {
         listen(|what| match what {
-            ToPanel::Start { look, lang, welcome, seen } => {
+            ToPanel::Start { look, lang, seen } => {
                 devices::set_seen(seen);
-                let _ = send.send(settings::Start { file: paths::data_dir().map(|d| d.join("settings.json")), look: *look, lang, welcome });
+                let _ = send.send(settings::Start { file: paths::data_dir().map(|d| d.join("settings.json")), look: *look, lang });
             }
             ToPanel::Front => settings::to_front(),
             ToPanel::FileChanged => settings::file_changed(),

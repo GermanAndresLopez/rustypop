@@ -135,6 +135,10 @@ pub struct Choice {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
+    /// The code of the language the user chose. `None`: that of rustyfiles or Windows.
+    pub language: Option<String>,
+    /// The introduction was seen.
+    pub welcomed: bool,
     pub card_style: CardStyle,
     pub card_size: CardSize,
     /// Percent: makes the card smaller or larger.
@@ -178,6 +182,8 @@ impl Default for Settings {
             card_style: CardStyle::default(),
             card_size: CardSize::default(),
             card_scale: 100,
+            language: None,
+            welcomed: false,
             model_style: ModelStyle::default(),
             position: Position::default(),
             own_position: [500, 900],

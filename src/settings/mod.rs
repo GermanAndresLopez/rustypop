@@ -67,8 +67,6 @@ pub struct Start {
     pub file: Option<PathBuf>,
     pub look: Look,
     pub lang: Lang,
-    /// The very first start.
-    pub welcome: bool,
 }
 
 fn post(message: u32) {
@@ -138,6 +136,8 @@ struct Panel {
     due: bool,
     lost: u32,
     drawn: u32,
+    /// The language of the window's title.
+    shown_lang: Lang,
     field: Option<Field>,
     ask: Box<dyn Fn(Ask)>,
 }
@@ -157,6 +157,7 @@ impl Panel {
     fn new(m: Model, hwnd: Option<HWND>, size: [u32; 2], scale: f32, still: bool, ask: Box<dyn Fn(Ask)>) -> Result<Panel> {
         let ui = Ui::new(Gpu::new()?, &m.look, still)?;
         let mut p = Panel {
+            shown_lang: m.lang,
             hwnd,
             ui,
             m,
@@ -252,6 +253,13 @@ impl Panel {
                 self.m.save();
             }
             self.place_field();
+            if self.shown_lang != self.m.lang {
+                self.shown_lang = self.m.lang;
+                if let Some(h) = self.hwnd {
+                    // SAFETY: our own window; the string outlives the call.
+                    let _ = unsafe { SetWindowTextW(h, &HSTRING::from(title(self.shown_lang))) };
+                }
+            }
             if let Some(ask) = self.m.ask.take() {
                 self.m.save();
                 (self.ask)(ask);
@@ -418,7 +426,12 @@ impl Panel {
     }
 
     fn set_look(&mut self, look: Look, lang: Lang) {
-        (self.m.look, self.m.lang) = (look, lang);
+        self.m.lang = lang;
+        self.due = true;
+        if look == self.m.look {
+            return;
+        }
+        self.m.look = look;
         self.ui.set_look(&self.m.look);
         self.preview.forget();
         // Made again with the new colours.
@@ -428,6 +441,10 @@ impl Panel {
             dark_title(h, self.m.look.theme != Theme::Light);
         }
     }
+}
+
+fn title(lang: Lang) -> &'static str {
+    lang.t("RustyPop settings")
 }
 
 fn window_text(hwnd: HWND) -> String {
@@ -472,7 +489,8 @@ fn model(start: Start, settings: Settings, seen: Vec<Seen>, monitor: &Monitor) -
         shown: Kind::Buds,
         seen,
         autostart: autostart::is_on(autostart::name()),
-        welcome: start.welcome,
+        welcome: false,
+        begins: true,
         player: Player::default(),
         dirty: false,
         failed: false,
@@ -492,7 +510,7 @@ pub fn run(start: Start, ask: Box<dyn Fn(Ask)>) -> Result<()> {
     let monitor = monitor()?;
     let scale = monitor.dpi as f32 / 96.0;
     let settings = start.file.as_deref().map_or_else(Settings::default, |f| config::load(f).settings);
-    let title = if start.lang == Lang::Es { w!("Ajustes de RustyPop") } else { w!("RustyPop settings") };
+    let title = HSTRING::from(title(start.lang));
     let m = model(start, settings, devices::seen(), &monitor);
     // SAFETY: constant names and a procedure that lives as long as the program. Registering the class again fails and does no harm.
     let hwnd = unsafe {
@@ -504,7 +522,7 @@ pub fn run(start: Start, ask: Box<dyn Fn(Ask)>) -> Result<()> {
         let room = monitor.work;
         let (w, h) = ((r.right - r.left).min(room.right - room.left), (r.bottom - r.top).min(room.bottom - room.top));
         let (x, y) = (room.left + (room.right - room.left - w) / 2, room.top + (room.bottom - room.top - h) / 2);
-        CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, title, style, x, y, w, h, None, None, Some(module), None)?
+        CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, &title, style, x, y, w, h, None, None, Some(module), None)?
     };
     dark_title(hwnd, m.look.theme != Theme::Light);
     let icons = icon::set(hwnd);

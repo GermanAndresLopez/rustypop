@@ -6,8 +6,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use windows::Win32::Foundation::RECT;
-use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
-use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_ROUNDED_RECT, ID2D1SolidColorBrush};
+use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_PROPERTIES1, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_ROUNDED_RECT, ID2D1Bitmap1,
+    ID2D1SolidColorBrush,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_WRAP, IDWriteTextFormat, IDWriteTextLayout,
 };
@@ -196,6 +200,7 @@ pub struct Ui {
     first: bool,
     scroll: Spring,
     scrolled: Option<Area>,
+    logo: Option<ID2D1Bitmap1>,
 }
 
 const PAD: f32 = 18.0;
@@ -232,6 +237,7 @@ impl Ui {
             first: true,
             scroll: Spring::new(0.0, 0.22),
             scrolled: None,
+            logo: None,
         };
         ui.set_look(look);
         Ok(ui)
@@ -642,8 +648,33 @@ impl Ui {
         [self.measure(text, STRONG, 600.0)[0].ceil() + 34.0, 34.0 * self.text_scale.max(1.0)]
     }
 
+    /// The id of a button, to give it the focus.
+    pub fn button_id(&self, key: &str) -> Id {
+        id((key, "button"))
+    }
+
+    /// The program's own icon, large.
+    pub fn logo(&mut self, a: Area, opacity: f32) {
+        const SIZE: u32 = 232;
+        if self.logo.is_none() {
+            let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+            let pixels = crate::icon::pixels(SIZE as usize);
+            // SAFETY: as many bytes as the size and the length of a line say; they are copied.
+            let made = unsafe { self.gpu.d2d.CreateBitmap(D2D_SIZE_U { width: SIZE, height: SIZE }, Some(pixels.as_ptr().cast()), SIZE * 4, &props) };
+            self.logo = made.inspect_err(|e| log::warn!("the logo cannot be drawn: {e}")).ok();
+        }
+        if let Some(b) = &self.logo {
+            // SAFETY: between BeginDraw and EndDraw, a bitmap of this context.
+            unsafe { self.gpu.d2d.DrawBitmap(b, Some(&rect(a)), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) };
+        }
+    }
+
+    pub fn forget_logo(&mut self) {
+        self.logo = None;
+    }
+
     pub fn button(&mut self, key: &str, text: &str, a: Area, main: bool) -> bool {
-        let id_ = id((key, "button"));
+        let id_ = self.button_id(key);
         let t = self.touch(id_, a, true);
         let c = self.button_look(id_, t, a, main);
         self.label(text, STRONG.centered(), a, c);

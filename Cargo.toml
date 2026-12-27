@@ -60,6 +60,7 @@ features = [
 ]
 
 [build-dependencies]
+serde_json = "1"
 windows = { version = "0.62", features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D_Fxc"] }
 
 # The light of the studio and the geometry are computed at the start: too slow without any optimisation.

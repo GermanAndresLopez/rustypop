@@ -74,12 +74,22 @@ struct App {
     panel: Option<child::Panel>,
     /// What the tray's demo shows next.
     demo: usize,
-    first_run: bool,
+    /// The language chosen in the settings.
+    chosen_lang: Option<String>,
 }
 
 impl App {
     fn lang(&self) -> Lang {
-        Lang::choose(self.look.language.as_deref(), self.lang.as_deref())
+        Lang::choose(self.chosen_lang.as_deref(), self.look.language.as_deref(), self.lang.as_deref())
+    }
+
+    /// Another language was chosen in the settings, which have saved it.
+    fn refresh_language(&mut self) {
+        self.chosen_lang = self.settings.as_deref().and_then(|f| config::load(f).settings.language);
+        let lang = self.lang();
+        if let Some(p) = &mut self.panel {
+            p.look_changed(&self.look, lang);
+        }
     }
 
     /// Reads the look again. A file that makes no sense changes nothing.
@@ -140,17 +150,17 @@ fn main() -> ExitCode {
     log::info!("RustyPop {} starts (language: {})", env!("CARGO_PKG_VERSION"), args.lang.as_deref().unwrap_or("not given"));
 
     let settings = data.map(|d| d.join("settings.json"));
-    let mut first_run = false;
+    let mut chosen_lang = None;
     if let Some(path) = &settings {
         let loaded = config::load(path);
-        first_run = loaded.first_run;
+        chosen_lang.clone_from(&loaded.settings.language);
         if loaded.first_run && let Err(e) = loaded.settings.save(path) {
             log::warn!("settings cannot be saved: {e}");
         }
     }
 
     let look_path = look::path(std::env::var_os("RUSTYFILES_LOOK").map(PathBuf::from), std::env::current_exe().ok().as_deref());
-    let mut app = App { look: Look::of_windows(args.theme.as_deref()), look_path: look_path.clone(), theme: args.theme, lang: args.lang, settings, detector: None, tray: None, panel: None, demo: 0, first_run };
+    let mut app = App { look: Look::of_windows(args.theme.as_deref()), look_path: look_path.clone(), theme: args.theme, lang: args.lang, settings, detector: None, tray: None, panel: None, demo: 0, chosen_lang };
     app.refresh_look();
     APP.set(Some(app));
 
@@ -201,10 +211,10 @@ fn try_tools(args: &args::Args) -> Result<(), String> {
         if args.theme.is_none() && let Read::Look(l) = look::read(std::env::var_os("RUSTYFILES_LOOK").map(PathBuf::from).as_deref()) {
             look = l;
         }
-        let lang = Lang::choose(args.lang.as_deref().or(look.language.as_deref()), None);
-        let start = settings::Start { file: None, look, lang, welcome: args.leaving };
+        let lang = Lang::choose(None, args.lang.as_deref().or(look.language.as_deref()), None);
+        let start = settings::Start { file: None, look, lang };
         let (scale, scroll) = (number("--scale", &args.scale, 1.0, 4.0)?.max(0.5), number("--time", &args.time, 0.0, 9000.0)?);
-        return settings::picture(page, open, start, config::Settings::default(), scale, scroll, out.as_ref()).map_err(|e| format!("the picture cannot be made: {e}"));
+        return settings::picture(page, open, start, config::Settings { welcomed: args.page.is_some(), ..config::Settings::default() }, scale, scroll, out.as_ref()).map_err(|e| format!("the picture cannot be made: {e}"));
     }
     let kind = match args.render.as_ref().or(args.demo.as_ref()) {
         Some(id) => Kind::named(id).ok_or_else(|| format!("\"{id}\" is not a model; there are: {}", Kind::ALL.iter().map(|k| k.id()).collect::<Vec<_>>().join(", ")))?,
@@ -225,11 +235,11 @@ fn try_tools(args: &args::Args) -> Result<(), String> {
     {
         look = l;
     }
-    let texts = Lang::choose(args.lang.as_deref().or(look.language.as_deref()), None).texts();
+    let lang = Lang::choose(settings.language.as_deref().filter(|_| args.lang.is_none()), args.lang.as_deref().or(look.language.as_deref()), None);
     if args.place {
-        return cards::place(&mut child::Stage::default(), &file.ok_or("there is no data folder")?, &look, texts);
+        return cards::place(&mut child::Stage::default(), &file.ok_or("there is no data folder")?, &look, lang);
     }
-    let content = cards::example(kind, texts, args.leaving);
+    let content = cards::example(kind, lang, args.leaving);
     if args.render.is_none() {
         let playing = settings.sound.then(|| sound::play(sound, kind, args.leaving, settings.volume)).flatten();
         let showing = Showing { kind, model_style, tone: chosen.tone, content: &content, update: &|| None, settings: &settings, look: &look, placing: false };
@@ -346,7 +356,7 @@ fn open_settings(hwnd: HWND) {
             // SAFETY: posting to a window that is gone fails and does nothing.
             let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_ASKED, WPARAM(0), LPARAM(0)) };
         };
-        match child::Panel::open(&a.look, a.lang(), std::mem::take(&mut a.first_run), ask) {
+        match child::Panel::open(&a.look, a.lang(), ask) {
             Ok(p) => a.panel = Some(p),
             Err(e) => log::error!("the settings cannot be opened: {e}"),
         }
@@ -379,8 +389,8 @@ fn show_cards() {
     with_app(|a| file.clone_from(&a.settings));
     let look = || {
         let mut now = None;
-        with_app(|a| now = Some((a.look.clone(), a.lang().texts())));
-        now.unwrap_or_else(|| (Look::of_windows(None), Lang::choose(None, None).texts()))
+        with_app(|a| now = Some((a.look.clone(), a.lang())));
+        now.unwrap_or_else(|| (Look::of_windows(None), Lang::choose(None, None, None)))
     };
     // Its process ends with the last card.
     let mut stage = child::Stage::default();
@@ -388,11 +398,12 @@ fn show_cards() {
     // The list must not stay locked while the card is on the screen: more can be asked for then.
     let last = || ASKED.lock().unwrap_or_else(|e| e.into_inner()).drain(..).next_back();
     while let Some(ask) = last() {
-        let (look, texts) = look();
+        let (look, lang) = look();
         match ask {
-            settings::Ask::Demo(kind, key) => cards::show_demo(&mut stage, kind, key.as_deref(), file.as_deref(), &look, texts),
+            settings::Ask::Demo(kind, key) => cards::show_demo(&mut stage, kind, key.as_deref(), file.as_deref(), &look, lang),
+            settings::Ask::Language => {}
             settings::Ask::Place => {
-                if let Some(Err(e)) = file.as_deref().map(|f| cards::place(&mut stage, f, &look, texts)) {
+                if let Some(Err(e)) = file.as_deref().map(|f| cards::place(&mut stage, f, &look, lang)) {
                     log::error!("{e}");
                 }
                 with_app(|a| a.panel.iter_mut().for_each(child::Panel::file_changed));
@@ -408,7 +419,7 @@ fn on_tray(hwnd: HWND, event: u32) {
         // A click, or Enter on the icon.
         NIN_SELECT | NIN_KEYSELECT => Some(tray::Command::Settings),
         WM_CONTEXTMENU => {
-            let mut lang = Lang::En;
+            let mut lang = Lang::ENGLISH;
             with_app(|a| lang = a.lang());
             tray::menu(hwnd, lang)
         }
@@ -438,7 +449,17 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             open_settings(hwnd);
         }
         WM_TRAY => on_tray(hwnd, lp.0 as u32 & 0xffff),
-        WM_ASKED => show_cards(),
+        WM_ASKED => {
+            let mut language = false;
+            ASKED.lock().unwrap_or_else(|e| e.into_inner()).retain(|a| {
+                language |= *a == settings::Ask::Language;
+                *a != settings::Ask::Language
+            });
+            if language {
+                with_app(App::refresh_language);
+            }
+            show_cards();
+        }
         WM_LOOK_CHANGED | WM_SETTINGCHANGE => with_app(App::refresh_look),
         WM_DEVICES => {
             with_app(|a| a.panel.iter_mut().for_each(child::Panel::devices_changed));

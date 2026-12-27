@@ -22,7 +22,7 @@ use crate::card::{Content, Level};
 use crate::child::{Order, Stage};
 use crate::config::{self, Settings};
 use crate::devices::{self, Device, Event, LOW};
-use crate::lang::Texts;
+use crate::lang::Lang;
 use crate::look::Look;
 
 /// More arrivals than this at once share one card.
@@ -81,15 +81,15 @@ fn next(queue: &mut VecDeque<Event>, settings: &Settings) -> Vec<Event> {
 }
 
 /// What the card of a device that arrives would say.
-pub fn arrival(d: &Device, name: Option<&str>, texts: &Texts) -> Content {
-    content(&Event::Arrived(d.clone()), name, texts)
+pub fn arrival(d: &Device, name: Option<&str>, lang: Lang) -> Content {
+    content(&Event::Arrived(d.clone()), name, lang)
 }
 
 /// What a card says about a device.
-fn content(event: &Event, name: Option<&str>, texts: &Texts) -> Content {
+fn content(event: &Event, name: Option<&str>, lang: Lang) -> Content {
     let (Event::Arrived(d) | Event::Updated(d) | Event::Left(d) | Event::LowBattery(d)) = event;
     let leaving = matches!(event, Event::Left(_));
-    let own = name.or(d.volume.as_ref().map(|v| v.label.as_str()).filter(|l| !l.is_empty())).or(d.name.as_deref()).unwrap_or(texts.name(d.kind));
+    let own = name.or(d.volume.as_ref().map(|v| v.label.as_str()).filter(|l| !l.is_empty())).or(d.name.as_deref()).unwrap_or(lang.kind(d.kind));
     let title = match &d.volume {
         Some(v) if !leaving => format!("{own} ({})", v.root.trim_end_matches('\\')),
         _ => own.to_string(),
@@ -99,16 +99,16 @@ fn content(event: &Event, name: Option<&str>, texts: &Texts) -> Content {
         _ if leaving => None,
         (Some(v), _) if v.size > 0 => {
             let used = 1.0 - v.free as f32 / v.size as f32;
-            Some(Level { text: format!("{} {}", amount(v.free), texts.free), filled: used, low: used > 0.95 })
+            Some(Level { text: format!("{} {}", amount(v.free), lang.t("free")), filled: used, low: used > 0.95 })
         }
         (_, Some(b)) => Some(Level { text: format!("{b} %"), filled: b as f32 / 100.0, low }),
         _ => None,
     };
     let state = match () {
-        _ if leaving => texts.disconnected,
-        _ if low => texts.low_battery,
-        _ if d.volume.is_some() => texts.ready,
-        _ => texts.connected,
+        _ if leaving => lang.t("Disconnected"),
+        _ if low => lang.t("Low battery"),
+        _ if d.volume.is_some() => lang.t("Ready to use"),
+        _ => lang.t("Connected"),
     };
     Content { title, state: state.into(), level }
 }
@@ -125,7 +125,7 @@ fn amount(bytes: u64) -> String {
 }
 
 /// Shows all that waits, one card after the other.
-pub fn show_waiting(stage: &mut Stage, file: Option<&Path>, look: &dyn Fn() -> (Look, &'static Texts)) {
+pub fn show_waiting(stage: &mut Stage, file: Option<&Path>, look: &dyn Fn() -> (Look, Lang)) {
     while !waiting().is_empty() {
         // Read each time: it is small, and cards are rare.
         let settings = file.map_or_else(Settings::default, |f| config::load(f).settings);
@@ -137,7 +137,7 @@ pub fn show_waiting(stage: &mut Stage, file: Option<&Path>, look: &dyn Fn() -> (
             log::info!("no card: paused, or the screen is taken");
             return;
         }
-        let (look, texts) = look();
+        let (look, lang) = look();
         let (Event::Arrived(d) | Event::Updated(d) | Event::Left(d) | Event::LowBattery(d)) = event;
         let choice = settings.devices.get(&d.key);
         let own_name = choice.and_then(|c| c.name.clone()).filter(|n| !n.trim().is_empty());
@@ -145,11 +145,11 @@ pub fn show_waiting(stage: &mut Stage, file: Option<&Path>, look: &dyn Fn() -> (
         let many = events.len() > 1;
         let kind = if many { Kind::Generic } else { kind_of(d, &settings) };
         let chosen = settings.chosen(kind.id(), (!many).then_some(d.key.as_str()));
-        let said = if many { group(&events, &settings, texts) } else { content(event, own_name, texts) };
+        let said = if many { group(&events, &settings, lang) } else { content(event, own_name, lang) };
         let update = || {
             let mut queue = waiting();
             let at = queue.iter().rposition(|e| matches!(e, Event::Updated(new) if new.key == d.key))?;
-            queue.remove(at).filter(|_| !many).map(|e| content(&e, own_name, texts))
+            queue.remove(at).filter(|_| !many).map(|e| content(&e, own_name, lang))
         };
         let leaving = matches!(event, Event::Left(_));
         let order = Order {
@@ -173,7 +173,7 @@ pub fn show_waiting(stage: &mut Stage, file: Option<&Path>, look: &dyn Fn() -> (
 }
 
 /// A card without a device, to see how it looks: what is chosen for `kind`, or for the device `key`.
-pub fn show_demo(stage: &mut Stage, kind: Kind, key: Option<&str>, file: Option<&Path>, look: &Look, texts: &Texts) {
+pub fn show_demo(stage: &mut Stage, kind: Kind, key: Option<&str>, file: Option<&Path>, look: &Look, lang: Lang) {
     let settings = file.map_or_else(Settings::default, |f| config::load(f).settings);
     let chosen = settings.chosen(kind.id(), key);
     let own_name = key.and_then(|k| settings.devices.get(k)).and_then(|c| c.name.clone());
@@ -181,9 +181,9 @@ pub fn show_demo(stage: &mut Stage, kind: Kind, key: Option<&str>, file: Option<
     let said = match key {
         Some(k) => {
             let d = devices::seen().into_iter().find(|s| s.device.key == k).map(|s| s.device);
-            arrival(&d.unwrap_or(Device { kind, ..Device::default() }), own_name.as_deref(), texts)
+            arrival(&d.unwrap_or(Device { kind, ..Device::default() }), own_name.as_deref(), lang)
         }
-        None => example(kind, texts, false),
+        None => example(kind, lang, false),
     };
     let order = Order {
         kind,
@@ -203,8 +203,8 @@ pub fn show_demo(stage: &mut Stage, kind: Kind, key: Option<&str>, file: Option<
 }
 
 /// The card the user drags to where cards shall appear. The place is saved.
-pub fn place(stage: &mut Stage, file: &Path, look: &Look, texts: &Texts) -> Result<(), String> {
-    let content = Content { title: texts.place_title.into(), state: texts.place_hint.into(), level: None };
+pub fn place(stage: &mut Stage, file: &Path, look: &Look, lang: Lang) -> Result<(), String> {
+    let content = Content { title: lang.t("Drag me anywhere").into(), state: lang.t("Cards will appear here").into(), level: None };
     let settings = config::load(file).settings;
     let order = Order { kind: Kind::Generic, model_style: settings.model_style, tone: None, content, settings, look: look.clone(), placing: true, sound: None, leaving: false, opens: None };
     if let Ending::Placed(at) = stage.show(&order, &|| None)? {
@@ -217,31 +217,31 @@ pub fn place(stage: &mut Stage, file: &Path, look: &Look, texts: &Texts) -> Resu
 }
 
 /// What a demo card says: made-up values, never shown for a real device.
-pub fn example(kind: Kind, texts: &Texts, leaving: bool) -> Content {
+pub fn example(kind: Kind, lang: Lang, leaving: bool) -> Content {
     let drive = matches!(kind, Kind::Usb | Kind::Ssd);
     let level = match kind {
-        Kind::Usb => Some(Level { text: format!("40 GB {}", texts.free), filled: 0.38, low: false }),
-        Kind::Ssd => Some(Level { text: format!("612 GB {}", texts.free), filled: 0.39, low: false }),
+        Kind::Usb => Some(Level { text: format!("40 GB {}", lang.t("free")), filled: 0.38, low: false }),
+        Kind::Ssd => Some(Level { text: format!("612 GB {}", lang.t("free")), filled: 0.39, low: false }),
         Kind::Microphone | Kind::Webcam | Kind::Generic => None,
         Kind::Mouse => Some(Level { text: "14 %".into(), filled: 0.14, low: true }),
         _ => Some(Level { text: "82 %".into(), filled: 0.82, low: false }),
     };
     Content {
-        title: texts.name(kind).into(),
-        state: if leaving { texts.disconnected } else if drive { texts.ready } else { texts.connected }.into(),
+        title: lang.kind(kind).into(),
+        state: if leaving { lang.t("Disconnected") } else if drive { lang.t("Ready to use") } else { lang.t("Connected") }.into(),
         level: level.filter(|_| !leaving),
     }
 }
 
-fn group(events: &[Event], settings: &Settings, texts: &Texts) -> Content {
+fn group(events: &[Event], settings: &Settings, lang: Lang) -> Content {
     let names: Vec<String> = events
         .iter()
         .filter_map(|e| match e {
-            Event::Arrived(d) => Some(settings.devices.get(&d.key).and_then(|c| c.name.clone()).or(d.name.clone()).unwrap_or(texts.name(d.kind).into())),
+            Event::Arrived(d) => Some(settings.devices.get(&d.key).and_then(|c| c.name.clone()).or(d.name.clone()).unwrap_or(lang.kind(d.kind).into())),
             _ => None,
         })
         .collect();
-    Content { title: format!("{} {}", names.len(), texts.devices), state: names.join(", "), level: None }
+    Content { title: format!("{} {}", names.len(), lang.t("devices connected")), state: names.join(", "), level: None }
 }
 
 /// What a click on its card opens: the drive, or Windows' page for such devices.
@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn a_battery_is_shown_only_when_there_is_one() {
-        let t = Lang::Es.texts();
+        let t = Lang::named("es").unwrap();
         let none = content(&Event::Arrived(device("a")), None, t);
         assert_eq!((none.title.as_str(), none.state.as_str(), none.level), ("Ratón", "Conectado", None));
         let low = content(&Event::Arrived(Device { battery: Some(20), name: Some("M1".into()), ..device("a") }), Some("Mío"), t);
@@ -364,10 +364,10 @@ mod tests {
     fn a_drive_says_its_letter_and_its_room() {
         let v = Volume { root: "E:\\".into(), label: "FOTOS".into(), size: 64 << 30, free: 40 << 30 };
         let d = Device { kind: Kind::Usb, volume: Some(v), ..device("a") };
-        let c = content(&Event::Arrived(d.clone()), None, Lang::Es.texts());
+        let c = content(&Event::Arrived(d.clone()), None, Lang::named("es").unwrap());
         assert_eq!((c.title.as_str(), c.state.as_str()), ("FOTOS (E:)", "Lista para usar"));
         assert!(c.level.is_some_and(|l| l.text == "40 GB libres" && (l.filled - 0.375).abs() < 1e-3));
-        assert_eq!(content(&Event::Left(d), None, Lang::Es.texts()).title, "FOTOS");
+        assert_eq!(content(&Event::Left(d), None, Lang::named("es").unwrap()).title, "FOTOS");
         assert_eq!([500, 1536 << 20, 3 << 40].map(amount), ["500 B", "1.5 GB", "3.0 TB"]);
     }
 }

@@ -82,23 +82,23 @@ impl Drop for Menu {
 
 /// The menu's lines: `None` is a dividing line, a line without a command only says something.
 fn lines(lang: Lang) -> Vec<Option<(Option<Command>, String)>> {
-    let t = |en: &str, es: &str| if lang == Lang::Es { es.to_string() } else { en.to_string() };
-    let mut out = vec![Some((Some(Command::Demo), t("See a demo", "Ver demo"))), None];
+    let t = |english| lang.t(english).to_string();
+    let mut out = vec![Some((Some(Command::Demo), t("See a demo"))), None];
     match cards::paused() {
         Some(left) => {
             let says = match left {
-                Some(d) => format!("{} {} min", t("Paused:", "En pausa:"), d.as_secs().div_ceil(60)),
-                None => t("Paused", "En pausa"),
+                Some(d) => format!("{} {} min", t("Paused:"), d.as_secs().div_ceil(60)),
+                None => t("Paused"),
             };
             out.push(Some((None, says)));
-            out.push(Some((Some(Command::Resume), t("Show cards again", "Volver a mostrar tarjetas"))));
+            out.push(Some((Some(Command::Resume), t("Show cards again"))));
         }
         None => {
-            out.push(Some((Some(Command::PauseHour), t("Pause for 1 hour", "Pausar 1 hora"))));
-            out.push(Some((Some(Command::Pause), t("Pause until I resume", "Pausar hasta que lo reanude"))));
+            out.push(Some((Some(Command::PauseHour), t("Pause for 1 hour"))));
+            out.push(Some((Some(Command::Pause), t("Pause until I resume"))));
         }
     }
-    out.extend([None, Some((Some(Command::Settings), t("Settings", "Ajustes"))), Some((Some(Command::Quit), t("Quit RustyPop", "Salir de RustyPop")))]);
+    out.extend([None, Some((Some(Command::Settings), t("Settings"))), Some((Some(Command::Quit), t("Quit RustyPop")))]);
     out
 }
 

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use super::preview::Spec;
-use super::ui::{BODY, HEAD, Id, SMALL, STRONG, TITLE, Type, Ui, id};
+use super::ui::{between, BODY, HEAD, Id, SMALL, STRONG, TITLE, Type, Ui, id};
 use crate::autostart;
 use crate::card::models::{Finish, Kind};
 use crate::card::place::{self, Rect};
@@ -11,7 +11,7 @@ use crate::card::{Area, Layout};
 use crate::cards;
 use crate::config::{CardSize, CardStyle, Choice, FrameRate, ModelStyle, MonitorChoice, Position, Settings, Sound, Tone};
 use crate::devices::{Device, Seen};
-use crate::lang::{Lang, Texts};
+use crate::lang::Lang;
 use crate::look::{Color, Look};
 use crate::sound::Player;
 
@@ -48,6 +48,8 @@ pub enum Detail {
 pub enum Ask {
     Demo(Kind, Option<String>),
     Place,
+    /// Another language was chosen; the settings are saved.
+    Language,
 }
 
 /// What the window knows and changes.
@@ -62,8 +64,10 @@ pub struct Model {
     pub shown: Kind,
     pub seen: Vec<Seen>,
     pub autostart: bool,
-    /// The very first start.
+    /// The introduction has just been seen.
     pub welcome: bool,
+    /// The introduction begins: its logo is still to come.
+    pub begins: bool,
     pub player: Player,
     /// Something is not saved yet.
     pub dirty: bool,
@@ -114,12 +118,8 @@ fn rgb(v: u32) -> Color {
 }
 
 impl Model {
-    pub fn t(&self, en: &'static str, es: &'static str) -> &'static str {
-        if self.lang == Lang::Es { es } else { en }
-    }
-
-    fn texts(&self) -> &'static Texts {
-        self.lang.texts()
+    pub fn t(&self, english: &'static str) -> &'static str {
+        self.lang.t(english)
     }
 
     fn changed(&mut self) {
@@ -174,7 +174,7 @@ impl Model {
     /// The user's name for it, or its own, or what it is.
     pub fn name(&self, d: &Device) -> String {
         let own = self.settings.devices.get(&d.key).and_then(|c| c.name.clone());
-        own.or_else(|| d.volume.as_ref().map(|v| v.label.clone()).filter(|l| !l.is_empty())).or_else(|| d.name.clone()).unwrap_or_else(|| self.texts().name(self.kind(d)).into())
+        own.or_else(|| d.volume.as_ref().map(|v| v.label.clone()).filter(|l| !l.is_empty())).or_else(|| d.name.clone()).unwrap_or_else(|| self.lang.kind(self.kind(d)).into())
     }
 
     /// The name that is being changed.
@@ -215,7 +215,7 @@ impl Model {
 
     /// The card to preview, on the pages that have one.
     pub fn spec(&self) -> Option<Spec> {
-        if self.stage().is_none() || self.page == Page::Place {
+        if !self.settings.welcomed || self.stage().is_none() || self.page == Page::Place {
             return None;
         }
         let (kind, key) = self.subject();
@@ -230,11 +230,18 @@ impl Model {
         let content = match &key {
             Some(key) => {
                 let d = self.device(key);
-                cards::arrival(&d, Some(&self.name(&d)), self.texts())
+                cards::arrival(&d, Some(&self.name(&d)), self.lang)
             }
-            None => cards::example(kind, self.texts(), false),
+            None => cards::example(kind, self.lang, false),
         };
         Some(Spec { kind, model_style, tone, card_style: self.settings.card_style, size: self.settings.card_size, content })
+    }
+
+    /// Another language, at once; `None` is the one of rustyfiles or Windows, which the program knows.
+    fn speak(&mut self, lang: Option<Lang>) {
+        self.settings.language = lang.map(|l| l.code().into());
+        self.lang = lang.unwrap_or(self.lang);
+        (self.dirty, self.ask) = (true, Some(Ask::Language));
     }
 
     /// The height of the stage above the page.
@@ -248,12 +255,12 @@ impl Model {
 
     fn page_name(&self, page: Page) -> (&'static str, &'static str) {
         match page {
-            Page::Card => ("\u{e790}", self.t("Card", "Tarjeta")),
-            Page::Place => ("\u{e7f4}", self.t("Position", "Posición")),
-            Page::Sounds => ("\u{e767}", self.t("Sounds", "Sonidos")),
-            Page::Kinds => ("\u{e772}", self.t("Device types", "Tipos de aparato")),
-            Page::Devices => ("\u{e702}", self.t("My devices", "Mis dispositivos")),
-            Page::General => ("\u{e713}", self.t("General", "General")),
+            Page::Card => ("\u{e790}", self.t("Card")),
+            Page::Place => ("\u{e7f4}", self.t("Position")),
+            Page::Sounds => ("\u{e767}", self.t("Sounds")),
+            Page::Kinds => ("\u{e772}", self.t("Device types")),
+            Page::Devices => ("\u{e702}", self.t("My devices")),
+            Page::General => ("\u{e713}", self.t("General")),
         }
     }
 }
@@ -261,6 +268,9 @@ impl Model {
 /// The whole window. The stage of a preview is left to `stage`, which draws it.
 pub fn window(ui: &mut Ui, m: &mut Model, size: [f32; 2], stage: impl FnOnce(&mut Ui, Area)) {
     m.field = None;
+    if !m.settings.welcomed {
+        return introduction(ui, m, size);
+    }
     side(ui, m, size);
     header(ui, m, size);
     let top = match m.stage_area(size) {
@@ -277,7 +287,7 @@ pub fn window(ui: &mut Ui, m: &mut Model, size: [f32; 2], stage: impl FnOnce(&mu
     };
     ui.scrolling([SIDE, top, size[0] - SIDE, size[1] - top], |ui| {
         if m.failed {
-            let text = m.t("Your changes could not be saved. Is the disk full or the file open somewhere else?", "No se pudieron guardar los cambios. ¿El disco está lleno o el archivo está abierto en otro programa?");
+            let text = m.t("Your changes could not be saved. Is the disk full or the file open somewhere else?");
             let c = ui.colors.danger;
             ui.group("", |ui| {
                 let a = ui.row(text, "", [18.0; 2]);
@@ -295,6 +305,69 @@ pub fn window(ui: &mut Ui, m: &mut Model, size: [f32; 2], stage: impl FnOnce(&mu
                 Page::General => general(ui, m),
             },
         }
+    });
+}
+
+/// The first thing anybody sees: who we are, and in which language.
+fn introduction(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
+    let c = ui.colors;
+    let (logo, words) = (id("logo"), id("words"));
+    if std::mem::take(&mut m.begins) {
+        // Both begin at nothing.
+        for i in [logo, words] {
+            ui.anim(i, 0.0, 0.5);
+        }
+        ui.again = true;
+        ui.focus = Some(ui.button_id("begin"));
+    }
+    let here = [ui.anim(logo, 1.0, 0.5), ui.anim(words, 1.0, 0.9)].map(|v| v.clamp(0.0, 1.0));
+    let langs: Vec<Lang> = Lang::all().collect();
+    let columns = langs.len().clamp(2, 4);
+    let wide = (190.0 * columns as f32).min(size[0] - 96.0);
+    let tile = 50.0 * ui.text_scale.max(1.0);
+    let rows = langs.len().div_ceil(columns) as f32;
+    let whole = 330.0 + rows * (tile + 10.0);
+    ui.scrolling([0.0, 0.0, size[0], size[1]], |ui| {
+        let middle = ui.x + ui.w / 2.0;
+        ui.y += ((size[1] - whole) / 2.0 - 8.0).max(12.0);
+        let big = 116.0 * (0.7 + 0.3 * here[0]);
+        ui.logo([middle - big / 2.0, ui.y + 58.0 - big / 2.0, big, big], here[0]);
+        ui.y += 132.0;
+        let rise = 10.0 * (1.0 - here[1]);
+        let (strong, soft) = (between(c.ground, c.text, here[1]), between(c.ground, c.soft, here[1]));
+        let (x, w) = (ui.x, ui.w);
+        let line = |ui: &mut Ui, text: &str, t: Type, color, after: f32| {
+            let h = ui.text(text, t.wrapped().centered(), x, ui.y + rise, w, color);
+            ui.y += h + after;
+        };
+        line(ui, "RustyPop", TITLE, strong, 6.0);
+        line(ui, m.t("A 3D card for every device you connect."), BODY, soft, 34.0);
+        line(ui, m.t("Choose your language"), STRONG, strong, 12.0);
+        (ui.x, ui.w) = (middle - wide / 2.0, wide);
+        let at = langs.iter().position(|l| *l == m.lang);
+        let new = ui.tiles("languages", langs.len(), columns, tile, at, |ui, i, a| ui.label(langs[i].name(), STRONG.centered(), a, c.text));
+        if let Some(i) = new {
+            m.speak(Some(langs[i]));
+            ui.again = true;
+            if !ui.keyboard {
+                // After a click Enter goes on; who goes through the languages with the arrows stays there.
+                ui.focus = Some(ui.button_id("begin"));
+            }
+        }
+        ui.y += 26.0;
+        let go = m.t("Continue");
+        let b = ui.button_size(go);
+        let b = [b[0].max(170.0), b[1]];
+        if ui.button("begin", go, [middle - b[0] / 2.0, ui.y, b[0], b[1]], true) {
+            // Who only continues agrees with the language that was found.
+            m.speak(Some(m.lang));
+            (m.settings.welcomed, m.welcome, m.replay) = (true, true, true);
+            ui.focus = None;
+            ui.rewind();
+            ui.forget_logo();
+            ui.again = true;
+        }
+        ui.y += b[1] + 12.0;
     });
 }
 
@@ -354,11 +427,11 @@ fn header(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
         x = a[0] + 50.0;
     }
     let name = match &m.detail {
-        Some(Detail::Kind(k)) => m.texts().name(*k).to_string(),
+        Some(Detail::Kind(k)) => m.lang.kind(*k).to_string(),
         Some(Detail::Device(key)) => m.name(&m.device(key)),
         None => m.page_name(m.page).1.into(),
     };
-    let show = m.t("Show it on the screen", "Ver en la pantalla");
+    let show = m.t("Show it on the screen");
     let button = m.stage().map(|_| ui.button_size(show));
     let room = size[0] - x - 24.0 - button.map_or(0.0, |b| b[0] + 16.0);
     ui.label(&name, TITLE, [x, 22.0, room, 44.0], c.text);
@@ -396,11 +469,11 @@ fn around_stage(ui: &mut Ui, m: &mut Model, a: Area) {
 fn card(ui: &mut Ui, m: &mut Model) {
     if m.welcome {
         let (title, about) = (
-            m.t("Welcome! Connect something, or see it now", "¡Bienvenido! Conecta algo, o míralo ya"),
-            m.t("RustyPop waits beside the clock. When a device connects, its card appears for a few seconds.", "RustyPop espera junto al reloj. Cuando se conecta un aparato, su tarjeta aparece unos segundos."),
+            m.t("Welcome! Connect something, or see it now"),
+            m.t("RustyPop waits beside the clock. When a device connects, its card appears for a few seconds."),
         );
         ui.group("", |ui| {
-            let see = m.t("See a demo", "Ver demo");
+            let see = m.t("See a demo");
             let size = ui.button_size(see);
             let a = ui.row(title, about, size);
             if ui.button("welcome", see, a, true) {
@@ -408,10 +481,10 @@ fn card(ui: &mut Ui, m: &mut Model) {
             }
         });
     }
-    ui.group(m.t("Background", "Fondo"), |ui| {
+    ui.group(m.t("Background"), |ui| {
         const ALL: [CardStyle; 6] = [CardStyle::Auto, CardStyle::Glass, CardStyle::Light, CardStyle::Dark, CardStyle::Black, CardStyle::None];
-        let names = [m.t("Automatic", "Automático"), m.t("Glass", "Cristal"), m.t("Light", "Claro"), m.t("Dark", "Oscuro"), m.t("Black", "Negro"), m.t("None", "Sin fondo")];
-        ui.row(m.t("What the card stands on", "Sobre qué se apoya la tarjeta"), m.t("Automatic follows the theme of rustyfiles or Windows.", "Automático sigue el tema de rustyfiles o de Windows."), [0.0; 2]);
+        let names = [m.t("Automatic"), m.t("Glass"), m.t("Light"), m.t("Dark"), m.t("Black"), m.t("None")];
+        ui.row(m.t("What the card stands on"), m.t("Automatic follows the theme of rustyfiles or Windows."), [0.0; 2]);
         let at = ALL.iter().position(|s| *s == m.settings.card_style);
         let auto = if m.look.theme == crate::look::Theme::Light { 0xffffff } else { 0x1c1c20 };
         let new = ui.tiles("card style", 6, 6, 86.0, at, |ui, i, a| {
@@ -445,10 +518,10 @@ fn card(ui: &mut Ui, m: &mut Model) {
             m.changed();
         }
     });
-    ui.group(m.t("Device", "Aparato"), |ui| {
-        ui.row(m.t("How the 3D device is drawn", "Cómo se dibuja el aparato en 3D"), m.t("For all of them. Each type and each device can have its own.", "Para todos. Cada tipo y cada aparato puede tener el suyo."), [0.0; 2]);
+    ui.group(m.t("3D device"), |ui| {
+        ui.row(m.t("How the 3D device is drawn"), m.t("For all of them. Each type and each device can have its own."), [0.0; 2]);
         let at = STYLES.iter().position(|s| *s == m.settings.model_style);
-        let about = [m.t("Real materials", "Materiales reales"), m.t("Like an old console", "Como consola antigua"), m.t("Soft and matte", "Suave y mate"), m.t("Lines of light", "Líneas de luz")];
+        let about = [m.t("Real materials"), m.t("Like an old console"), m.t("Soft and matte"), m.t("Lines of light")];
         let names = style_names(m);
         let new = ui.tiles("model style", 4, 4, 58.0, at, |ui, i, a| {
             let c = ui.colors;
@@ -460,14 +533,14 @@ fn card(ui: &mut Ui, m: &mut Model) {
             m.changed();
         }
     });
-    ui.group(m.t("Size", "Tamaño"), |ui| {
-        let names = [m.t("Compact", "Compacta"), m.t("Large", "Grande")];
-        ui.row(m.t("Shape", "Forma"), m.t("Compact is a strip; large shows the device above its name.", "La compacta es una franja; la grande muestra el aparato encima del nombre."), [0.0; 2]);
+    ui.group(m.t("Size"), |ui| {
+        let names = [m.t("Compact"), m.t("Large")];
+        ui.row(m.t("Shape"), m.t("Compact is a strip; large shows the device above its name."), [0.0; 2]);
         if let Some(i) = ui.chips("size", &names, Some((m.settings.card_size == CardSize::Large) as usize)) {
             m.settings.card_size = [CardSize::Compact, CardSize::Large][i];
             m.changed();
         }
-        let a = ui.row(m.t("Scale", "Escala"), &format!("{} %", m.settings.card_scale), [260.0, 28.0]);
+        let a = ui.row(m.t("Scale"), &format!("{} %", m.settings.card_scale), [260.0, 28.0]);
         if let Some(v) = ui.slider("scale", a, (m.settings.card_scale as f32 - 70.0) / 90.0, 5.0 / 90.0) {
             // In steps of five, so that a round number is easy to meet.
             let v = 70 + (v * 18.0).round() as u32 * 5;
@@ -476,9 +549,9 @@ fn card(ui: &mut Ui, m: &mut Model) {
             }
         }
     });
-    ui.group(m.t("Time", "Tiempo"), |ui| {
-        ui.row(m.t("How long it stays", "Cuánto se queda"), m.t("It never leaves while the mouse is on it. A click opens the device's settings or the drive.", "No se va mientras el ratón está encima. Un clic abre los ajustes del aparato o la unidad."), [0.0; 2]);
-        let names: Vec<String> = DURATIONS.iter().map(|s| if *s == 0 { m.t("Until I close it", "Hasta que la cierre").into() } else { format!("{s} s") }).collect();
+    ui.group(m.t("Time"), |ui| {
+        ui.row(m.t("How long it stays"), m.t("It never leaves while the mouse is on it. A click opens the device's settings or the drive."), [0.0; 2]);
+        let names: Vec<String> = DURATIONS.iter().map(|s| if *s == 0 { m.t("Until I close it").into() } else { format!("{s} s") }).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         if let Some(i) = ui.chips("duration", &names, DURATIONS.iter().position(|s| *s == m.settings.duration_seconds)) {
             (m.settings.duration_seconds, m.dirty) = (DURATIONS[i], true);
@@ -490,13 +563,13 @@ const PLACES: [Position; 6] = [Position::TopLeft, Position::TopCenter, Position:
 
 fn place_name(m: &Model) -> &'static str {
     match m.settings.position {
-        Position::TopLeft => m.t("Top left", "Arriba a la izquierda"),
-        Position::TopCenter => m.t("Top center", "Arriba al centro"),
-        Position::TopRight => m.t("Top right", "Arriba a la derecha"),
-        Position::BottomLeft => m.t("Bottom left", "Abajo a la izquierda"),
-        Position::BottomCenter => m.t("Bottom center", "Abajo al centro"),
-        Position::BottomRight => m.t("Bottom right", "Abajo a la derecha"),
-        Position::Custom => m.t("Your own place", "Tu propia posición"),
+        Position::TopLeft => m.t("Top left"),
+        Position::TopCenter => m.t("Top center"),
+        Position::TopRight => m.t("Top right"),
+        Position::BottomLeft => m.t("Bottom left"),
+        Position::BottomCenter => m.t("Bottom center"),
+        Position::BottomRight => m.t("Bottom right"),
+        Position::Custom => m.t("Your own place"),
     }
 }
 
@@ -572,19 +645,16 @@ fn pad(ui: &mut Ui, m: &mut Model, a: Area) {
 }
 
 fn position(ui: &mut Ui, m: &mut Model) {
-    ui.paragraph(m.t(
-        "Drag the card on the small screen, or click one of the six places. Let go anywhere else and that is your own place.",
-        "Arrastra la tarjeta en la pantalla pequeña o haz clic en uno de los seis lugares. Si la sueltas en otra parte, esa será tu propia posición.",
-    ));
+    ui.paragraph(m.t("Drag the card on the small screen, or click one of the six places. Let go anywhere else and that is your own place."));
     ui.group("", |ui| {
-        let place = m.t("Place it on the real screen", "Colocarla en la pantalla real");
+        let place = m.t("Place it on the real screen");
         let size = ui.button_size(place);
-        let a = ui.row(place_name(m), m.t("Where cards appear now.", "Donde aparecen ahora las tarjetas."), size);
+        let a = ui.row(place_name(m), m.t("Where cards appear now."), size);
         if ui.button("place", place, a, true) {
             m.ask = Some(Ask::Place);
         }
-        ui.row(m.t("With more than one monitor", "Con más de un monitor"), m.t("Which one shows the card.", "Cuál muestra la tarjeta."), [0.0; 2]);
-        let names = [m.t("The main one", "El principal"), m.t("The one with the mouse", "El que tiene el ratón")];
+        ui.row(m.t("With more than one monitor"), m.t("Which one shows the card."), [0.0; 2]);
+        let names = [m.t("The main one"), m.t("The one with the mouse")];
         if let Some(i) = ui.chips("monitor", &names, Some((m.settings.monitor == MonitorChoice::Cursor) as usize)) {
             (m.settings.monitor, m.dirty) = ([MonitorChoice::Primary, MonitorChoice::Cursor][i], true);
         }
@@ -593,18 +663,18 @@ fn position(ui: &mut Ui, m: &mut Model) {
 
 fn sounds(ui: &mut Ui, m: &mut Model) {
     ui.group("", |ui| {
-        if ui.toggle("sound", m.t("Sound", "Sonido"), m.t("A short sound with each card.", "Un sonido corto con cada tarjeta."), m.settings.sound) {
+        if ui.toggle("sound", m.t("Sound"), m.t("A short sound with each card."), m.settings.sound) {
             (m.settings.sound, m.dirty) = (!m.settings.sound, true);
         }
-        let a = ui.row(m.t("Volume", "Volumen"), &format!("{} %", m.settings.volume), [260.0, 28.0]);
+        let a = ui.row(m.t("Volume"), &format!("{} %", m.settings.volume), [260.0, 28.0]);
         let before = m.settings.volume;
         if let Some(v) = ui.slider("volume", a, before as f32 / 100.0, 0.05) {
             m.settings.volume = (v * 100.0).round() as u32;
             (m.dirty, m.replay) = (m.dirty || m.settings.volume != before, false);
         }
-        let hear = m.t("Listen", "Escuchar");
+        let hear = m.t("Listen");
         let size = ui.button_size(hear);
-        let a = ui.row(m.t("Try it", "Pruébalo"), m.t("At this volume, with the device above.", "A este volumen, con el aparato de arriba."), size);
+        let a = ui.row(m.t("Try it"), m.t("At this volume, with the device above."), size);
         if ui.button("listen", hear, a, false) {
             m.player.play(m.settings.sound_in, m.shown, false, m.settings.volume);
             m.replay = true;
@@ -618,38 +688,35 @@ fn sounds(ui: &mut Ui, m: &mut Model) {
             m.dirty = true;
         }
     }
-    ui.paragraph(m.t(
-        "To give a type of device or one of your devices its own sound, open it under Device types or My devices.",
-        "Para dar un sonido propio a un tipo de aparato o a uno de tus aparatos, ábrelo en Tipos de aparato o en Mis dispositivos.",
-    ));
+    ui.paragraph(m.t("To give a type of device or one of your devices its own sound, open it under Device types or My devices."));
 }
 
 fn sound_name(m: &Model, s: Sound) -> &'static str {
     match s {
-        Sound::Auto => m.t("Automatic", "Automático"),
-        Sound::Clay => m.t("Clay", "Arcilla"),
-        Sound::Chime => m.t("Chime", "Campanitas"),
-        Sound::Glass => m.t("Glass", "Cristal"),
-        Sound::Marimba => "Marimba",
-        Sound::Harp => m.t("Harp", "Arpa"),
-        Sound::Drops => m.t("Drops", "Gotas"),
-        Sound::Soft => m.t("Soft", "Suave"),
-        Sound::Retro => "Retro",
-        Sound::Hologram => m.t("Hologram", "Holograma"),
-        Sound::None => m.t("No sound", "Sin sonido"),
+        Sound::Auto => m.t("Automatic"),
+        Sound::Clay => m.t("Clay"),
+        Sound::Chime => m.t("Chime"),
+        Sound::Glass => m.t("Glass"),
+        Sound::Marimba => m.t("Marimba"),
+        Sound::Harp => m.t("Harp"),
+        Sound::Drops => m.t("Drops"),
+        Sound::Soft => m.t("Soft"),
+        Sound::Retro => m.t("Retro"),
+        Sound::Hologram => m.t("Hologram"),
+        Sound::None => m.t("No sound"),
     }
 }
 
 /// The gallery of sounds: a click chooses one and plays it. `like` is the choice "as for all", where there is one.
 fn gallery(ui: &mut Ui, m: &mut Model, leaving: bool, now: Option<Sound>, like: Option<&'static str>) -> Option<Option<Sound>> {
-    let title = if leaving { m.t("When it leaves", "Al desconectarse") } else { m.t("When it arrives", "Al conectarse") };
+    let title = if leaving { m.t("When it leaves") } else { m.t("When it arrives") };
     let mut chosen = None;
     let kind = m.subject().0;
     ui.group(title, |ui| {
         let about = if leaving && !m.settings.card_on_disconnect {
-            m.t("Only heard if you turn on the card for leaving devices, under General.", "Solo se oye si activas la tarjeta al desconectar, en General.")
+            m.t("Only heard if you turn on the card for leaving devices, under General.")
         } else {
-            m.t("Click one to hear it. Automatic plays chimes for earbuds and clay for the rest.", "Haz clic en uno para oírlo. Automático usa campanitas para los audífonos y arcilla para el resto.")
+            m.t("Click one to hear it. Automatic plays chimes for earbuds and clay for the rest.")
         };
         ui.row("", about, [0.0; 2]);
         let first = like.is_some() as usize;
@@ -672,25 +739,22 @@ fn gallery(ui: &mut Ui, m: &mut Model, leaving: bool, now: Option<Sound>, like: 
 }
 
 fn style_names(m: &Model) -> [&'static str; 4] {
-    ["Premium", "Retro", m.t("Clay", "Arcilla"), m.t("Hologram", "Holograma")]
+    [m.t("Premium"), m.t("Retro"), m.t("Clay"), m.t("Hologram")]
 }
 
 fn kinds(ui: &mut Ui, m: &mut Model) {
-    ui.paragraph(m.t(
-        "Give each type its own style, color and sounds, or turn its cards off. Click one to open it.",
-        "Dale a cada tipo su propio estilo, color y sonidos, o apaga sus tarjetas. Haz clic en uno para abrirlo.",
-    ));
+    ui.paragraph(m.t("Give each type its own style, color and sounds, or turn its cards off. Click one to open it."));
     let mut open = None;
     ui.group("", |ui| {
         ui.block(0.0);
         for (i, kind) in Kind::ALL.iter().enumerate() {
             let c = m.settings.kinds.get(kind.id());
             let about = match c {
-                Some(c) if c.show == Some(false) => m.t("Without cards", "Sin tarjetas"),
-                Some(_) => m.t("Customized", "Personalizado"),
-                None => m.t("As for all", "Como todos"),
+                Some(c) if c.show == Some(false) => m.t("Without cards"),
+                Some(_) => m.t("Customized"),
+                None => m.t("As for all"),
             };
-            if list_row(ui, ("kind", i), sign(*kind), m.texts().name(*kind), about, c.is_some()) {
+            if list_row(ui, ("kind", i), sign(*kind), m.lang.kind(*kind), about, c.is_some()) {
                 open = Some(*kind);
             }
         }
@@ -721,16 +785,13 @@ fn list_row(ui: &mut Ui, key: (&str, usize), glyph: &str, name: &str, about: &st
 }
 
 fn devices(ui: &mut Ui, m: &mut Model) {
-    ui.paragraph(m.t(
-        "Your paired Bluetooth devices and what is plugged in now. Open one to rename it or to give it its own style and sounds.",
-        "Tus aparatos Bluetooth emparejados y lo que está conectado ahora. Abre uno para cambiarle el nombre o darle su propio estilo y sonidos.",
-    ));
+    ui.paragraph(m.t("Your paired Bluetooth devices and what is plugged in now. Open one to rename it or to give it its own style and sounds."));
     let all = m.devices();
     let mut open = None;
     if all.is_empty() {
-        ui.group("", |ui| _ = ui.row(m.t("Nothing yet", "Nada todavía"), m.t("Pair a device in Windows or plug one in, and it will show up here.", "Empareja un aparato en Windows o conecta uno, y aparecerá aquí."), [0.0; 2]));
+        ui.group("", |ui| _ = ui.row(m.t("Nothing yet"), m.t("Pair a device in Windows or plug one in, and it will show up here."), [0.0; 2]));
     }
-    let parts = [(true, m.t("Connected", "Conectados")), (false, m.t("Not connected", "Sin conexión"))];
+    let parts = [(true, m.t("Connected now")), (false, m.t("Not connected"))];
     for (connected, title) in parts {
         let some: Vec<&Seen> = all.iter().filter(|s| s.connected == connected).collect();
         if some.is_empty() {
@@ -741,11 +802,11 @@ fn devices(ui: &mut Ui, m: &mut Model) {
             for (i, s) in some.iter().enumerate() {
                 let (d, own) = (&s.device, m.settings.devices.get(&s.device.key));
                 let about = match (d.battery, &d.volume) {
-                    _ if own.is_some_and(|c| c.show == Some(false)) => m.t("Without cards", "Sin tarjetas").to_string(),
-                    (Some(b), _) => format!("{} {b} %", m.t("Battery", "Batería")),
+                    _ if own.is_some_and(|c| c.show == Some(false)) => m.t("Without cards").to_string(),
+                    (Some(b), _) => format!("{} {b} %", m.t("Battery")),
                     (_, Some(v)) => v.root.trim_end_matches('\\').into(),
-                    _ if own.is_some() => m.t("Customized", "Personalizado").into(),
-                    _ => m.texts().name(m.kind(d)).into(),
+                    _ if own.is_some() => m.t("Customized").into(),
+                    _ => m.lang.kind(m.kind(d)).into(),
                 };
                 if list_row(ui, (if connected { "here" } else { "away" }, i), sign(m.kind(d)), &m.name(d), &about, own.is_some()) {
                     open = Some(d.key.clone());
@@ -768,39 +829,39 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
     }
     .cloned()
     .unwrap_or_default();
-    let like = if matches!(d, Detail::Kind(_)) { m.t("As for all", "Como todos") } else { m.t("As its type", "Como su tipo") };
+    let like = if matches!(d, Detail::Kind(_)) { m.t("As for all") } else { m.t("As its type") };
     let mut new = choice.clone();
     ui.group("", |ui| {
         if let Detail::Device(key) = d {
-            let a = ui.row(m.t("Name", "Nombre"), m.t("Only inside RustyPop. Leave it empty to get the original back.", "Solo dentro de RustyPop. Déjalo vacío para recuperar el original."), [270.0, 36.0 * ui.text_scale.max(1.0)]);
+            let a = ui.row(m.t("Name"), m.t("Only inside RustyPop. Leave it empty to get the original back."), [270.0, 36.0 * ui.text_scale.max(1.0)]);
             let c = ui.colors;
             let focused = ui.touch(id(FIELD), a, true).focused;
             ui.fill(a, 9.0, c.control, 1.0);
             ui.outline([a[0] + 0.5, a[1] + 0.5, a[2] - 1.0, a[3] - 1.0], 9.0, if focused { 2.0 } else { 1.0 }, if focused { c.accent } else { c.line }, 1.0);
             m.field = Some(a);
             let own = m.device(key).kind;
-            let auto = format!("{} ({})", m.t("Automatic", "Automático"), m.texts().name(own).to_lowercase());
-            ui.row(m.t("What it is", "Qué es"), m.t("Pick the right one if RustyPop took it for something else.", "Elige el correcto si RustyPop lo tomó por otra cosa."), [0.0; 2]);
-            let names: Vec<&str> = [auto.as_str()].into_iter().chain(Kind::ALL.iter().map(|k| m.texts().name(*k))).collect();
+            let auto = format!("{} ({})", m.t("Automatic"), m.lang.kind(own).to_lowercase());
+            ui.row(m.t("What it is"), m.t("Pick the right one if RustyPop took it for something else."), [0.0; 2]);
+            let names: Vec<&str> = [auto.as_str()].into_iter().chain(Kind::ALL.iter().map(|k| m.lang.kind(*k))).collect();
             let at = choice.kind.as_deref().and_then(Kind::named).and_then(|k| Kind::ALL.iter().position(|x| *x == k)).map_or(0, |i| i + 1);
             if let Some(i) = ui.chips("kind", &names, Some(at)) {
                 new.kind = i.checked_sub(1).map(|i| Kind::ALL[i].id().into());
             }
         }
         let shown = m.settings.chosen(kind.id(), if let Detail::Device(key) = d { Some(key) } else { None }).show;
-        if ui.toggle("show", m.t("Show its cards", "Mostrar sus tarjetas"), m.t("When it is off, it connects without a card and without a sound.", "Si está apagado, se conecta sin tarjeta y sin sonido."), shown) {
+        if ui.toggle("show", m.t("Show its cards"), m.t("When it is off, it connects without a card and without a sound."), shown) {
             new.show = Some(!shown);
         }
     });
-    ui.group(m.t("Look", "Aspecto"), |ui| {
-        ui.row(m.t("Style", "Estilo"), "", [0.0; 2]);
+    ui.group(m.t("Look"), |ui| {
+        ui.row(m.t("Style"), "", [0.0; 2]);
         let names: Vec<&str> = [like].into_iter().chain(style_names(m)).collect();
         let at = choice.model_style.and_then(|s| STYLES.iter().position(|x| *x == s)).map_or(0, |i| i + 1);
         if let Some(i) = ui.chips("style", &names, Some(at)) {
             new.model_style = i.checked_sub(1).map(|i| STYLES[i]);
         }
-        let names = [m.t("Its own", "El suyo"), m.t("Graphite", "Grafito"), m.t("Silver", "Plata"), m.t("Blue", "Azul"), "Coral", m.t("Green", "Verde"), m.t("Lilac", "Lila"), m.t("Sand", "Arena")];
-        ui.row("Color", "", [0.0; 2]);
+        let names = [m.t("Its own"), m.t("Graphite"), m.t("Silver"), m.t("Blue"), m.t("Coral"), m.t("Green"), m.t("Lilac"), m.t("Sand")];
+        ui.row(m.t("Color"), "", [0.0; 2]);
         let at = choice.tone.and_then(|t| Tone::ALL.iter().position(|x| *x == t)).map_or(0, |i| i + 1);
         let i = ui.tiles("tone", 8, 8, 66.0, Some(at), |ui, i, a| {
             let f = i.checked_sub(1).map_or_else(|| kind.finish(), |i| Finish::of(Tone::ALL[i]));
@@ -819,7 +880,7 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
             *(if leaving { &mut new.sound_out } else { &mut new.sound_in }) = s;
         }
     }
-    let reset = m.t("Undo all of this", "Deshacer todo esto");
+    let reset = m.t("Undo all of this");
     if choice != Choice::default() {
         let size = ui.button_size(reset);
         if ui.button("reset", reset, [ui.x + 4.0, ui.y, size[0], size[1]], false) {
@@ -839,35 +900,42 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
 
 fn general(ui: &mut Ui, m: &mut Model) {
     ui.group("", |ui| {
-        if ui.toggle("startup", m.t("Start with Windows", "Iniciar con Windows"), m.t("RustyPop waits beside the clock from the moment you sign in.", "RustyPop espera junto al reloj desde que inicias sesión."), m.autostart) {
+        if ui.toggle("startup", m.t("Start with Windows"), m.t("RustyPop waits beside the clock from the moment you sign in."), m.autostart) {
             let done = if m.autostart { autostart::remove(autostart::name()) } else { autostart::add(autostart::name()).inspect_err(|e| log::error!("the startup entry cannot be written: {e}")).is_ok() };
             if done {
                 m.autostart = !m.autostart;
             }
         }
     });
-    ui.group(m.t("Also tell me", "Avísame también"), |ui| {
-        if ui.toggle("low", m.t("When a battery runs low", "Cuando se agote una batería"), m.t("Once, at 20 %. Only for devices that tell Windows how full they are.", "Una vez, al llegar al 20 %. Solo en aparatos que le dicen a Windows cuánta les queda."), m.settings.low_battery_alert) {
+    ui.group(m.t("Language"), |ui| {
+        ui.row("", m.t("Automatic uses the language of rustyfiles or Windows."), [0.0; 2]);
+        let langs: Vec<Lang> = Lang::all().collect();
+        let names: Vec<&str> = [m.t("Automatic")].into_iter().chain(langs.iter().map(|l| l.name())).collect();
+        let now = m.settings.language.as_deref().and_then(Lang::named).and_then(|n| langs.iter().position(|l| *l == n));
+        if let Some(i) = ui.chips("language", &names, Some(now.map_or(0, |i| i + 1))) {
+            m.speak(i.checked_sub(1).map(|i| langs[i]));
+            ui.again = true;
+        }
+    });
+    ui.group(m.t("Also tell me"), |ui| {
+        if ui.toggle("low", m.t("When a battery runs low"), m.t("Once, at 20 %. Only for devices that tell Windows how full they are."), m.settings.low_battery_alert) {
             (m.settings.low_battery_alert, m.dirty) = (!m.settings.low_battery_alert, true);
         }
-        if ui.toggle("leaves", m.t("When a device disconnects", "Cuando se desconecte un aparato"), m.t("Mice, keyboards and pens that go to sleep are never told.", "Los ratones, teclados y lápices que se duermen no se avisan nunca."), m.settings.card_on_disconnect) {
+        if ui.toggle("leaves", m.t("When a device disconnects"), m.t("Mice, keyboards and pens that go to sleep are never told."), m.settings.card_on_disconnect) {
             (m.settings.card_on_disconnect, m.dirty) = (!m.settings.card_on_disconnect, true);
         }
     });
-    ui.group(m.t("Animation", "Animación"), |ui| {
-        ui.row(m.t("Frames per second", "Cuadros por segundo"), m.t("30 spares the battery and the graphics card. Automatic uses 30 on battery and 60 when plugged in.", "30 cuida la batería y la gráfica. Automático usa 30 con batería y 60 enchufado."), [0.0; 2]);
+    ui.group(m.t("Animation"), |ui| {
+        ui.row(m.t("Frames per second"), m.t("30 spares the battery and the graphics card. Automatic uses 30 on battery and 60 when plugged in."), [0.0; 2]);
         const RATES: [FrameRate; 3] = [FrameRate::Sixty, FrameRate::Thirty, FrameRate::Auto];
-        if let Some(i) = ui.chips("frames", &["60", "30", m.t("Automatic", "Automático")], RATES.iter().position(|r| *r == m.settings.frame_rate)) {
+        if let Some(i) = ui.chips("frames", &["60", "30", m.t("Automatic")], RATES.iter().position(|r| *r == m.settings.frame_rate)) {
             (m.settings.frame_rate, m.dirty) = (RATES[i], true);
         }
     });
-    ui.group(m.t("About", "Acerca de"), |ui| {
+    ui.group(m.t("About"), |ui| {
         ui.row(
             concat!("RustyPop ", env!("CARGO_PKG_VERSION")),
-            m.t(
-                "It never uses the internet. The names of your devices stay on this PC. The glass background looks at the screen behind the card only to draw it: nothing is kept.",
-                "Nunca usa internet. Los nombres de tus aparatos no salen de este PC. El fondo de cristal mira la pantalla detrás de la tarjeta solo para dibujarlo: no guarda nada.",
-            ),
+            m.t("It never uses the internet. The names of your devices stay on this PC. The glass background looks at the screen behind the card only to draw it: nothing is kept."),
             [0.0; 2],
         );
     });
@@ -879,16 +947,17 @@ pub mod tests {
 
     pub fn model() -> Model {
         Model {
-            settings: Settings::default(),
+            settings: Settings { welcomed: true, ..Settings::default() },
             file: None,
             look: Look::of_windows(Some("dark")),
-            lang: Lang::Es,
+            lang: Lang::named("es").unwrap(),
             page: Page::Card,
             detail: None,
             shown: Kind::Buds,
             seen: vec![],
             autostart: false,
             welcome: false,
+            begins: true,
             player: Player::default(),
             dirty: false,
             failed: false,
@@ -897,6 +966,15 @@ pub mod tests {
             ask: None,
             work: [1536.0, 824.0],
         }
+    }
+
+    #[test]
+    fn a_language_is_shown_at_once_and_kept() {
+        let mut m = model();
+        m.speak(Some(Lang::ENGLISH));
+        assert_eq!((m.t("Continue"), m.settings.language.as_deref(), m.ask.take()), ("Continue", Some("en"), Some(Ask::Language)));
+        m.speak(None);
+        assert_eq!(m.settings.language, None);
     }
 
     #[test]
