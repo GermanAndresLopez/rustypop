@@ -109,7 +109,7 @@ pub fn make(folder: &Path) -> ExitCode {
         Ok(())
     };
     let made = std::fs::create_dir_all(folder).map_err(|e| e.to_string()).and_then(|()| {
-        logo(folder).map_err(|e| e.to_string())?;
+        logo(folder).and_then(|()| store(folder)).map_err(|e| e.to_string())?;
         std::thread::scope(|s| {
             let threads = [(); 3].map(|()| s.spawn(one));
             threads.into_iter().try_for_each(|t| t.join().unwrap_or_else(|_| Err("a film broke off".into())))
@@ -151,6 +151,46 @@ fn dark() -> Look {
 
 fn styled(style: ModelStyle) -> Settings {
     Settings { welcomed: true, model_style: style, ..Settings::default() }
+}
+
+/// The pictures of rustyfiles' add-on page. It draws them 180 pixels high and still, so they show devices, large, and hardly a word.
+fn store(folder: &Path) -> Result<()> {
+    let (gpu, look) = (Gpu::new()?, dark());
+    let scale = 1.5;
+    // The part of a card that the device takes up.
+    let [w, h] = [(142.0 * scale) as usize, (140.0 * scale) as usize];
+    let tile = |sheet: &mut Sheet, kind, style, at: [usize; 2]| -> Result<()> {
+        let mut card = Sheet::new([w, h], |x, y| {
+            let light = (1.0 - (x - 0.5).hypot(y - 0.5) * 1.5).clamp(0.0, 1.0);
+            NIGHT.map(|c| c + (light * 26.0) as u8)
+        });
+        let content = Content { title: String::new(), state: String::new(), level: None };
+        Actor::new(&gpu, &Role { card: CardStyle::None, scale, ..role(kind, style, content) }, &look)?.play(&gpu, &mut card, [0, 0], FINAL, 1.0)?;
+        for (y, row) in card.pixels.chunks(w).enumerate() {
+            let i = (at[1] + y) * sheet.size[0] + at[0];
+            sheet.pixels[i..i + w].copy_from_slice(row);
+        }
+        Ok(())
+    };
+    let mut sheet = Sheet::new([w * 5, h * 3], |_, _| NIGHT);
+    for (i, kind) in Kind::ALL.iter().enumerate() {
+        tile(&mut sheet, *kind, ModelStyle::Premium, [i % 5 * w, i / 5 * h])?;
+    }
+    sheet.png(&folder.join("store-devices.png"))?;
+    let mut sheet = Sheet::new([w * 4, h * 3], |_, _| NIGHT);
+    for (y, kind) in [Kind::Gamepad, Kind::Buds, Kind::Headset].into_iter().enumerate() {
+        for (x, style) in STYLES.into_iter().enumerate() {
+            tile(&mut sheet, kind, style, [x * w, y * h])?;
+        }
+    }
+    sheet.png(&folder.join("store-styles.png"))?;
+    let mut sheet = Sheet::new([1000, 640], wallpaper);
+    for (i, (kind, card)) in [(Kind::Buds, CardStyle::Dark), (Kind::Gamepad, CardStyle::Light), (Kind::Usb, CardStyle::Black)].into_iter().enumerate() {
+        let content = example(kind, Lang::ENGLISH, false);
+        let actor = Actor::new(&gpu, &Role { card, scale: 1.3, ..role(kind, ModelStyle::Premium, content) }, &look)?;
+        actor.play(&gpu, &mut sheet, [50 + 184 * i as i32, 28 + 202 * i as i32], FINAL, 1.0)?;
+    }
+    sheet.png(&folder.join("store-cards.png"))
 }
 
 fn pictures(to: &Path, lang: Lang) -> Result<()> {

@@ -43,7 +43,7 @@ $addon = [ordered]@{
 }
 if ($Repo) { $addon.icon = "$release/rustypop-256.png" }
 $addon.summary = $text.summary; $addon.description = $text.description; $addon.usage = $text.usage
-if ($Repo) { $addon.screenshots = @('devices-premium', 'settings-premium', 'backgrounds' | ForEach-Object { "https://raw.githubusercontent.com/$Repo/v$version/assets/en/$_.png" }) }
+if ($Repo) { $addon.screenshots = @('store-cards', 'store-devices', 'store-styles', 'en/settings-premium', 'en/introduction' | ForEach-Object { "https://raw.githubusercontent.com/$Repo/v$version/assets/$_.png" }) }
 $addon.locales = $text.locales
 $utf8 = New-Object Text.UTF8Encoding $false
 if ($Repo) {
