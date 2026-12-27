@@ -29,6 +29,9 @@ pub struct Args {
     pub page: Option<String>,
     /// `--place`: a card to drag to the place where cards shall appear.
     pub place: bool,
+    /// `--card` and `--panel`: we are one of our own children (`child.rs`).
+    pub card: bool,
+    pub panel: bool,
     /// `--list-devices`: what is found and why it was taken for what it is.
     pub list_devices: bool,
 }
@@ -54,6 +57,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
             "--position" => out.position = value(),
             "--page" => out.page = value(),
             "--leaving" => out.leaving = true,
+            "--card" => out.card = true,
+            "--panel" => out.panel = true,
             "--place" => out.place = true,
             "--list-devices" => out.list_devices = true,
             "--uninstall" => out.uninstall = true,

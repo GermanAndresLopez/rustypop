@@ -9,22 +9,21 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows::Win32::UI::Shell::{
     QUERY_USER_NOTIFICATION_STATE, QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN,
-    SHQueryUserNotificationState, ShellExecuteW,
+    SHQueryUserNotificationState,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, SW_SHOWNORMAL, WINDOW_STYLE, WS_CAPTION, WS_MAXIMIZE,
+    GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, WINDOW_STYLE, WS_CAPTION, WS_MAXIMIZE,
     WS_POPUP, WS_THICKFRAME,
 };
-use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::card::models::Kind;
-use crate::card::window::{Ending, Showing, show};
+use crate::card::window::Ending;
 use crate::card::{Content, Level};
+use crate::child::{Order, Stage};
 use crate::config::{self, Settings};
 use crate::devices::{self, Device, Event, LOW};
 use crate::lang::Texts;
 use crate::look::Look;
-use crate::sound;
 
 /// More arrivals than this at once share one card.
 const MANY: usize = 3;
@@ -126,8 +125,8 @@ fn amount(bytes: u64) -> String {
 }
 
 /// Shows all that waits, one card after the other.
-pub fn show_waiting(file: Option<&Path>, look: &dyn Fn() -> (Look, &'static Texts)) {
-    loop {
+pub fn show_waiting(stage: &mut Stage, file: Option<&Path>, look: &dyn Fn() -> (Look, &'static Texts)) {
+    while !waiting().is_empty() {
         // Read each time: it is small, and cards are rare.
         let settings = file.map_or_else(Settings::default, |f| config::load(f).settings);
         let events = next(&mut waiting(), &settings);
@@ -141,7 +140,8 @@ pub fn show_waiting(file: Option<&Path>, look: &dyn Fn() -> (Look, &'static Text
         let (look, texts) = look();
         let (Event::Arrived(d) | Event::Updated(d) | Event::Left(d) | Event::LowBattery(d)) = event;
         let choice = settings.devices.get(&d.key);
-        let own_name = choice.and_then(|c| c.name.as_deref()).filter(|n| !n.trim().is_empty());
+        let own_name = choice.and_then(|c| c.name.clone()).filter(|n| !n.trim().is_empty());
+        let own_name = own_name.as_deref();
         let many = events.len() > 1;
         let kind = if many { Kind::Generic } else { kind_of(d, &settings) };
         let chosen = settings.chosen(kind.id(), (!many).then_some(d.key.as_str()));
@@ -152,13 +152,20 @@ pub fn show_waiting(file: Option<&Path>, look: &dyn Fn() -> (Look, &'static Text
             queue.remove(at).filter(|_| !many).map(|e| content(&e, own_name, texts))
         };
         let leaving = matches!(event, Event::Left(_));
-        if settings.sound {
-            drop(sound::play(if leaving { chosen.sound_out } else { chosen.sound_in }, kind, leaving, settings.volume));
-        }
-        let showing = Showing { kind, model_style: chosen.model_style, tone: chosen.tone, content: &said, update: &update, settings: &settings, look: &look, placing: false };
-        match show(&showing) {
+        let order = Order {
+            kind,
+            model_style: chosen.model_style,
+            tone: chosen.tone,
+            content: said,
+            sound: settings.sound.then_some(if leaving { chosen.sound_out } else { chosen.sound_in }),
+            settings,
+            look,
+            placing: false,
+            leaving,
+            opens: (!leaving).then(|| opens(d)),
+        };
+        match stage.show(&order, &update) {
             Ok(Ending::Quit) => return,
-            Ok(Ending::Clicked) if !leaving => open(d),
             Ok(_) => {}
             Err(e) => log::error!("a card cannot be shown: {e}"),
         }
@@ -166,7 +173,7 @@ pub fn show_waiting(file: Option<&Path>, look: &dyn Fn() -> (Look, &'static Text
 }
 
 /// A card without a device, to see how it looks: what is chosen for `kind`, or for the device `key`.
-pub fn show_demo(kind: Kind, key: Option<&str>, file: Option<&Path>, look: &Look, texts: &Texts) {
+pub fn show_demo(stage: &mut Stage, kind: Kind, key: Option<&str>, file: Option<&Path>, look: &Look, texts: &Texts) {
     let settings = file.map_or_else(Settings::default, |f| config::load(f).settings);
     let chosen = settings.chosen(kind.id(), key);
     let own_name = key.and_then(|k| settings.devices.get(k)).and_then(|c| c.name.clone());
@@ -178,21 +185,29 @@ pub fn show_demo(kind: Kind, key: Option<&str>, file: Option<&Path>, look: &Look
         }
         None => example(kind, texts, false),
     };
-    if settings.sound {
-        drop(sound::play(chosen.sound_in, kind, false, settings.volume));
-    }
-    let showing = Showing { kind, model_style: chosen.model_style, tone: chosen.tone, content: &said, update: &|| None, settings: &settings, look, placing: false };
-    if let Err(e) = show(&showing) {
+    let order = Order {
+        kind,
+        model_style: chosen.model_style,
+        tone: chosen.tone,
+        content: said,
+        sound: settings.sound.then_some(chosen.sound_in),
+        settings,
+        look: look.clone(),
+        placing: false,
+        leaving: false,
+        opens: None,
+    };
+    if let Err(e) = stage.show(&order, &|| None) {
         log::error!("a card cannot be shown: {e}");
     }
 }
 
 /// The card the user drags to where cards shall appear. The place is saved.
-pub fn place(file: &Path, look: &Look, texts: &Texts) -> Result<(), String> {
+pub fn place(stage: &mut Stage, file: &Path, look: &Look, texts: &Texts) -> Result<(), String> {
     let content = Content { title: texts.place_title.into(), state: texts.place_hint.into(), level: None };
     let settings = config::load(file).settings;
-    let showing = Showing { kind: Kind::Generic, model_style: settings.model_style, tone: None, content: &content, update: &|| None, settings: &settings, look, placing: true };
-    if let Ending::Placed(at) = show(&showing).map_err(|e| format!("the card cannot be shown: {e}"))? {
+    let order = Order { kind: Kind::Generic, model_style: settings.model_style, tone: None, content, settings, look: look.clone(), placing: true, sound: None, leaving: false, opens: None };
+    if let Ending::Placed(at) = stage.show(&order, &|| None)? {
         // Read again: they may have been changed while the card was on the screen.
         let mut now = config::load(file).settings;
         (now.position, now.own_position) = (config::Position::Custom, at);
@@ -229,17 +244,12 @@ fn group(events: &[Event], settings: &Settings, texts: &Texts) -> Content {
     Content { title: format!("{} {}", names.len(), texts.devices), state: names.join(", "), level: None }
 }
 
-/// The drive, or Windows' page for such devices.
-fn open(d: &Device) {
-    let what = match &d.volume {
-        Some(v) => HSTRING::from(&v.root),
-        None if d.bluetooth => HSTRING::from("ms-settings:bluetooth"),
-        None => HSTRING::from("ms-settings:connecteddevices"),
-    };
-    // SAFETY: the strings are terminated and outlive the call.
-    let r = unsafe { ShellExecuteW(None, w!("open"), &what, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
-    if r.0 as usize <= 32 {
-        log::warn!("the click could not open anything ({})", r.0 as usize);
+/// What a click on its card opens: the drive, or Windows' page for such devices.
+fn opens(d: &Device) -> String {
+    match &d.volume {
+        Some(v) => v.root.clone(),
+        None if d.bluetooth => "ms-settings:bluetooth".into(),
+        None => "ms-settings:connecteddevices".into(),
     }
 }
 

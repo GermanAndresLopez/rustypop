@@ -3,7 +3,7 @@
 use crate::card::models::Kind;
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Lang {
     En,
     Es,

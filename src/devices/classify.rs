@@ -25,7 +25,7 @@ pub struct Facts {
 }
 
 /// Why it was taken for what it is. Only for `--list-devices`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Why {
     User,
     BluetoothClass,

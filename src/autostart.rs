@@ -5,7 +5,13 @@ use crate::registry;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Where Windows remembers that the user switched a Run entry off in its own settings.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-pub const NAME: &str = "RustyPop";
+const NAME: &str = "RustyPop";
+
+/// The entry's name. With a data folder of its own (`RUSTYPOP_DATA_DIR`) it is another program that is tried out: it leaves the user's
+/// entry alone.
+pub fn name() -> &'static str {
+    if std::env::var_os("RUSTYPOP_DATA_DIR").is_some() { "RustyPop (test)" } else { NAME }
+}
 
 /// Whether Windows will start us: our entry is there and the user has not switched it off in Windows' settings.
 pub fn is_on(name: &str) -> bool {

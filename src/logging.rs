@@ -33,13 +33,13 @@ impl log::Log for FileLog {
     fn flush(&self) {}
 }
 
-/// Starts the log. Without a writable folder there is simply no log.
-pub fn start(dir: &Path) {
+/// Starts the log. Without a writable folder there is simply no log. Only the program itself may begin a new file, not its children.
+pub fn start(dir: &Path, child: bool) {
     let path = dir.join("rustypop.log");
     if std::fs::create_dir_all(dir).is_err() {
         return;
     }
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES) {
+    if !child && std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES) {
         let _ = std::fs::rename(&path, dir.join("rustypop.old.log"));
     }
     if let Ok(file) = OpenOptions::new().create(true).append(true).open(&path)

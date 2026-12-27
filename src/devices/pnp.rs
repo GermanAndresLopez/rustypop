@@ -33,7 +33,7 @@ pub struct Node {
     removable: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Volume {
     /// `E:\`
     pub root: String,

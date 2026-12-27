@@ -5,6 +5,7 @@ mod args;
 mod autostart;
 mod card;
 mod cards;
+mod child;
 mod config;
 mod devices;
 mod icon;
@@ -23,7 +24,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -32,7 +32,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Shell::NIN_SELECT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    PM_REMOVE, PeekMessageW, RegisterWindowMessageW, WM_CONTEXTMENU,
+    PBT_APMSUSPEND, RegisterWindowMessageW, WM_CONTEXTMENU,
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage,
     PBT_APMRESUMEAUTOMATIC, WM_APP, WM_CLOSE, WM_DESTROY, WM_POWERBROADCAST, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
@@ -70,8 +70,8 @@ struct App {
     settings: Option<PathBuf>,
     detector: Option<devices::Detector>,
     tray: Option<tray::Tray>,
-    /// The settings' thread, while there is one.
-    panel: Option<JoinHandle<()>>,
+    /// The settings, also when they were closed.
+    panel: Option<child::Panel>,
     /// What the tray's demo shows next.
     demo: usize,
     first_run: bool,
@@ -92,7 +92,10 @@ impl App {
         if new != self.look {
             log::info!("the look changed: {:?}, {:?}", new.theme, new.material);
             self.look = new;
-            settings::look_changed(&self.look, self.lang());
+            let lang = self.lang();
+            if let Some(p) = &mut self.panel {
+                p.look_changed(&self.look, lang);
+            }
         }
     }
 }
@@ -105,13 +108,19 @@ fn main() -> ExitCode {
     let args = args::parse(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()));
     let data = paths::data_dir();
     if let Some(dir) = &data {
-        logging::start(dir);
+        logging::start(dir, args.card || args.panel);
     }
     if args.uninstall {
         return uninstall();
     }
     // SAFETY: called before the first window is made. It fails on a Windows without it, which then scales our windows itself.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    if args.card {
+        return child::card();
+    }
+    if args.panel {
+        return child::panel();
+    }
     if args.demo.is_some() || args.render.is_some() || args.place || args.list_devices {
         return tools(&args);
     }
@@ -218,7 +227,7 @@ fn try_tools(args: &args::Args) -> Result<(), String> {
     }
     let texts = Lang::choose(args.lang.as_deref().or(look.language.as_deref()), None).texts();
     if args.place {
-        return cards::place(&file.ok_or("there is no data folder")?, &look, texts);
+        return cards::place(&mut child::Stage::default(), &file.ok_or("there is no data folder")?, &look, texts);
     }
     let content = cards::example(kind, texts, args.leaving);
     if args.render.is_none() {
@@ -252,7 +261,7 @@ fn uninstall() -> ExitCode {
         // rustyfiles ends what is left in the folder itself.
         log::warn!("the running instance did not end in time");
     }
-    if autostart::remove(autostart::NAME) {
+    if autostart::remove(autostart::name()) {
         log::info!("uninstall: done");
         ExitCode::SUCCESS
     } else {
@@ -281,10 +290,7 @@ fn run(look_path: Option<PathBuf>, with_settings: bool) -> windows::core::Result
     }
     let window = hwnd.0 as isize;
     let detector = devices::start(move |events| {
-        settings::devices_changed();
-        if events.is_empty() {
-            return;
-        }
+        // Also without events: the list in the settings has changed.
         cards::add(events);
         // SAFETY: posting to a window that is gone fails and does nothing.
         let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_DEVICES, WPARAM(0), LPARAM(0)) };
@@ -308,24 +314,10 @@ fn run(look_path: Option<PathBuf>, with_settings: bool) -> windows::core::Result
             DispatchMessageW(&msg);
         }
     }
-    // The settings save what is not saved yet.
-    settings::close();
     let mut panel = None;
     with_app(|a| (panel, a.tray) = (a.panel.take(), None));
     if let Some(p) = panel {
-        // Our windows go on answering meanwhile: the other thread's may be waiting for them. No longer than that, whatever happens.
-        for _ in 0..150 {
-            if p.is_finished() {
-                break;
-            }
-            // SAFETY: `msg` outlives the calls.
-            unsafe {
-                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                    DispatchMessageW(&msg);
-                }
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        p.close();
     }
     Ok(())
 }
@@ -342,29 +334,26 @@ fn with_app(f: impl FnOnce(&mut App)) {
 }
 
 fn open_settings(hwnd: HWND) {
-    if settings::to_front() {
-        return;
-    }
     let window = hwnd.0 as isize;
     with_app(|a| {
-        if a.panel.as_ref().is_some_and(|p| !p.is_finished()) {
-            // It is just opening or closing.
-            return;
+        if let Some(p) = &mut a.panel
+            && p.is_open()
+        {
+            return p.bring_forward();
         }
-        let start = settings::Start { file: a.settings.clone(), look: a.look.clone(), lang: a.lang(), welcome: std::mem::take(&mut a.first_run) };
         let ask = move |what| {
             ASKED.lock().unwrap_or_else(|e| e.into_inner()).push(what);
             // SAFETY: posting to a window that is gone fails and does nothing.
             let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_ASKED, WPARAM(0), LPARAM(0)) };
         };
-        match settings::open(start, ask) {
+        match child::Panel::open(&a.look, a.lang(), std::mem::take(&mut a.first_run), ask) {
             Ok(p) => a.panel = Some(p),
             Err(e) => log::error!("the settings cannot be opened: {e}"),
         }
     });
 }
 
-/// What the settings' thread asks the main one for.
+/// What the settings and the tray ask for.
 static ASKED: Mutex<Vec<settings::Ask>> = Mutex::new(vec![]);
 
 /// The tray's demo shows another device each time.
@@ -393,20 +382,24 @@ fn show_cards() {
         with_app(|a| now = Some((a.look.clone(), a.lang().texts())));
         now.unwrap_or_else(|| (Look::of_windows(None), Lang::choose(None, None).texts()))
     };
+    // Its process ends with the last card.
+    let mut stage = child::Stage::default();
     // Of several demos asked for while a card was on the screen only the last is still wanted.
-    while let Some(ask) = ASKED.lock().unwrap_or_else(|e| e.into_inner()).drain(..).next_back() {
+    // The list must not stay locked while the card is on the screen: more can be asked for then.
+    let last = || ASKED.lock().unwrap_or_else(|e| e.into_inner()).drain(..).next_back();
+    while let Some(ask) = last() {
         let (look, texts) = look();
         match ask {
-            settings::Ask::Demo(kind, key) => cards::show_demo(kind, key.as_deref(), file.as_deref(), &look, texts),
+            settings::Ask::Demo(kind, key) => cards::show_demo(&mut stage, kind, key.as_deref(), file.as_deref(), &look, texts),
             settings::Ask::Place => {
-                if let Some(Err(e)) = file.as_deref().map(|f| cards::place(f, &look, texts)) {
+                if let Some(Err(e)) = file.as_deref().map(|f| cards::place(&mut stage, f, &look, texts)) {
                     log::error!("{e}");
                 }
-                settings::file_changed();
+                with_app(|a| a.panel.iter_mut().for_each(child::Panel::file_changed));
             }
         }
     }
-    cards::show_waiting(file.as_deref(), &look);
+    cards::show_waiting(&mut stage, file.as_deref(), &look);
     SHOWING.set(false);
 }
 
@@ -447,10 +440,15 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         WM_TRAY => on_tray(hwnd, lp.0 as u32 & 0xffff),
         WM_ASKED => show_cards(),
         WM_LOOK_CHANGED | WM_SETTINGCHANGE => with_app(App::refresh_look),
-        WM_DEVICES => show_cards(),
+        WM_DEVICES => {
+            with_app(|a| a.panel.iter_mut().for_each(child::Panel::devices_changed));
+            show_cards();
+        }
         WM_POWERBROADCAST => {
-            if wp.0 as u32 == PBT_APMRESUMEAUTOMATIC {
-                with_app(|a| a.detector.iter().for_each(devices::Detector::resumed));
+            match wp.0 as u32 {
+                PBT_APMSUSPEND => with_app(|a| a.detector.iter().for_each(devices::Detector::suspending)),
+                PBT_APMRESUMEAUTOMATIC => with_app(|a| a.detector.iter().for_each(devices::Detector::resumed)),
+                _ => {}
             }
             return LRESULT(1);
         }

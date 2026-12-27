@@ -18,7 +18,7 @@ use crate::config::{CardSize, CardStyle};
 use crate::look::{Color, Look, Material, Theme};
 
 /// What a card says.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Content {
     pub title: String,
     pub state: String,
@@ -26,7 +26,7 @@ pub struct Content {
 }
 
 /// A battery or a disk. A device that reports nothing has none.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Level {
     pub text: String,
     /// 0 to 1.

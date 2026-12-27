@@ -29,11 +29,12 @@ const ASK_AGAIN: [Duration; 3] = [Duration::from_millis(1500), Duration::from_se
 const BATTERIES: Duration = Duration::from_secs(10 * 60);
 /// After waking up everything reconnects.
 const WAKING: Duration = Duration::from_secs(12);
+const ASLEEP: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 /// The same at the start: when the user logs in, the last devices may still be on their way.
 const STARTING: Duration = Duration::from_secs(5);
 
 /// A connected device.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Device {
     /// A fingerprint: the same device always has the same, and it tells nothing about it.
     pub key: String,
@@ -54,7 +55,7 @@ impl Default for Device {
 }
 
 /// A device the settings can show: connected or only paired.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Seen {
     pub connected: bool,
     pub device: Device,
@@ -62,6 +63,11 @@ pub struct Seen {
 
 /// What the detector saw last.
 static SEEN: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
+
+/// In the settings' process, which has no detector.
+pub fn set_seen(seen: Vec<Seen>) {
+    *SEEN.lock().unwrap_or_else(|e| e.into_inner()) = seen;
+}
 
 pub fn seen() -> Vec<Seen> {
     SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -71,6 +77,7 @@ pub enum Message {
     Bluetooth(Report),
     Unpaired(String),
     Plugged,
+    Suspending,
     Resumed,
 }
 
@@ -113,6 +120,11 @@ fn wired() -> Vec<Device> {
 pub struct Detector(Sender<Message>);
 
 impl Detector {
+    /// The PC falls asleep: its devices go, and come back before anybody hears that it woke up.
+    pub fn suspending(&self) {
+        let _ = self.0.send(Message::Suspending);
+    }
+
     /// The PC woke up.
     pub fn resumed(&self) {
         let _ = self.0.send(Message::Resumed);
@@ -168,6 +180,8 @@ fn work(to: Sender<Message>, from: Receiver<Message>, tell: impl Fn(Vec<Event>))
                     },
                     Message::Unpaired(id) => drop(reports.remove(&id)),
                     Message::Plugged => stale = true,
+                    // Until it wakes up, however long that takes.
+                    Message::Suspending => tracker.quiet(now + ASLEEP),
                     Message::Resumed => tracker.quiet(now + WAKING),
                 }
                 if due.is_none() {

@@ -42,7 +42,7 @@ pub fn place(p: V3, r: V3) -> Mat4 {
 
 macro_rules! kinds {
     ($($kind:ident $id:literal $module:ident $finish:ident),* $(,)?) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
         pub enum Kind { $($kind),* }
 
         impl Kind {

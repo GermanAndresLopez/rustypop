@@ -1,5 +1,7 @@
 //! The graphics devices. Made when a card is needed and let go with it.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use windows::Win32::Foundation::{E_FAIL, HMODULE};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT};
 use windows::Win32::Graphics::Direct2D::{D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1Factory1};
@@ -31,6 +33,15 @@ pub struct Gpu {
 /// What a successful call must have given.
 pub fn given<T>(v: Option<T>) -> Result<T> {
     v.ok_or_else(|| E_FAIL.into())
+}
+
+/// For trying what happens when the graphics device is lost, in builds for development only: with `RUSTYPOP_LOSE_GPU` it is lost once, at
+/// the given frame.
+pub fn pretend_loss(frame: u32) -> bool {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    cfg!(debug_assertions)
+        && std::env::var("RUSTYPOP_LOSE_GPU").is_ok_and(|f| f.parse() == Ok(frame))
+        && !DONE.swap(true, Ordering::Relaxed)
 }
 
 impl Gpu {

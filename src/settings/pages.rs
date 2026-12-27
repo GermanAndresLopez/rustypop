@@ -44,7 +44,7 @@ pub enum Detail {
 }
 
 /// What the main thread is asked for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Ask {
     Demo(Kind, Option<String>),
     Place,
@@ -840,7 +840,7 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
 fn general(ui: &mut Ui, m: &mut Model) {
     ui.group("", |ui| {
         if ui.toggle("startup", m.t("Start with Windows", "Iniciar con Windows"), m.t("RustyPop waits beside the clock from the moment you sign in.", "RustyPop espera junto al reloj desde que inicias sesión."), m.autostart) {
-            let done = if m.autostart { autostart::remove(autostart::NAME) } else { autostart::add(autostart::NAME).inspect_err(|e| log::error!("the startup entry cannot be written: {e}")).is_ok() };
+            let done = if m.autostart { autostart::remove(autostart::name()) } else { autostart::add(autostart::name()).inspect_err(|e| log::error!("the startup entry cannot be written: {e}")).is_ok() };
             if done {
                 m.autostart = !m.autostart;
             }

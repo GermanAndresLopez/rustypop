@@ -1,5 +1,5 @@
-//! The settings window. It lives on its own thread with its own graphics devices, draws only when something changes, and everything it
-//! made is let go when it closes.
+//! The settings window. It lives in a process of its own (`child.rs`), draws only when something changes, and everything it made is let go
+//! when it closes.
 
 mod pages;
 mod preview;
@@ -10,7 +10,6 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::thread::JoinHandle;
 use std::time::Instant;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -20,7 +19,7 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIFactory2,
+    DXGI_ERROR_DEVICE_REMOVED, DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIFactory2,
     IDXGISwapChain1,
 };
 use windows::Win32::Graphics::Gdi::{
@@ -41,7 +40,7 @@ use pages::{FIELD, Model};
 use preview::Preview;
 use ui::{Event, Ui, id, pixels};
 
-use crate::card::gpu::{Gpu, bitmap};
+use crate::card::gpu::{Gpu, bitmap, pretend_loss};
 use crate::card::models::Kind;
 use crate::card::window::animations_off;
 use crate::config::{self, Settings};
@@ -72,27 +71,17 @@ pub struct Start {
     pub welcome: bool,
 }
 
-/// Opens the window on a thread of its own, which ends with it. `ask` is called there with what only the main thread can do.
-pub fn open(start: Start, ask: impl Fn(Ask) + 'static + Send) -> std::io::Result<JoinHandle<()>> {
-    *LOOK.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    std::thread::Builder::new().name("settings".into()).spawn(move || {
-        if let Err(e) = run(start, Box::new(ask)) {
-            log::error!("the settings cannot be shown: {e}");
-        }
-        PANEL.set(None);
-        WINDOW.store(0, Ordering::Release);
-    })
-}
-
-fn post(message: u32) -> bool {
+fn post(message: u32) {
     let hwnd = HWND(WINDOW.load(Ordering::Acquire) as *mut _);
+    if hwnd.is_invalid() {
+        return;
+    }
     // SAFETY: posting to a window that is gone fails and does nothing.
-    !hwnd.is_invalid() && unsafe { PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0)) }.is_ok()
+    let _ = unsafe { PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0)) };
 }
 
-/// Brings an open window to the front. False: there is none.
-pub fn to_front() -> bool {
-    post(WM_FRONT)
+pub fn to_front() {
+    post(WM_FRONT);
 }
 
 /// For good.
@@ -148,6 +137,7 @@ struct Panel {
     /// Something is to be drawn.
     due: bool,
     lost: u32,
+    drawn: u32,
     field: Option<Field>,
     ask: Box<dyn Fn(Ask)>,
 }
@@ -179,6 +169,7 @@ impl Panel {
             last: Instant::now(),
             due: true,
             lost: 0,
+            drawn: 0,
             field: None,
             ask,
         };
@@ -334,7 +325,9 @@ impl Panel {
             self.events.clear();
             return;
         }
-        match self.draw() {
+        self.drawn += 1;
+        let drawn = if pretend_loss(self.drawn) { Err(DXGI_ERROR_DEVICE_REMOVED.into()) } else { self.draw() };
+        match drawn {
             Ok(()) => self.lost = 0,
             Err(e) => {
                 log::warn!("the settings could not be drawn: {e}");
@@ -478,7 +471,7 @@ fn model(start: Start, settings: Settings, seen: Vec<Seen>, monitor: &Monitor) -
         detail: None,
         shown: Kind::Buds,
         seen,
-        autostart: autostart::is_on(autostart::NAME),
+        autostart: autostart::is_on(autostart::name()),
         welcome: start.welcome,
         player: Player::default(),
         dirty: false,
@@ -494,7 +487,8 @@ fn model(start: Start, settings: Settings, seen: Vec<Seen>, monitor: &Monitor) -
 const SIZE: [f32; 2] = [940.0, 720.0];
 const LEAST: [f32; 2] = [820.0, 540.0];
 
-fn run(start: Start, ask: Box<dyn Fn(Ask)>) -> Result<()> {
+/// Shows the window until it is closed. `ask` is called with what only the program beside the clock can do.
+pub fn run(start: Start, ask: Box<dyn Fn(Ask)>) -> Result<()> {
     let monitor = monitor()?;
     let scale = monitor.dpi as f32 / 96.0;
     let settings = start.file.as_deref().map_or_else(Settings::default, |f| config::load(f).settings);
@@ -523,7 +517,11 @@ fn run(start: Start, ask: Box<dyn Fn(Ask)>) -> Result<()> {
     PANEL.set(Some(panel));
     WINDOW.store(hwnd.0 as isize, Ordering::Release);
     // What was said while it was being made.
-    post(if ENDING.load(Ordering::Acquire) { WM_CLOSE } else { WM_LOOK });
+    post(WM_LOOK);
+    post(WM_SEEN);
+    if ENDING.load(Ordering::Acquire) {
+        post(WM_CLOSE);
+    }
     // SAFETY: our own window; the program that started us let us take the foreground.
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -698,7 +696,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
         }
         WM_ACTIVATE if wp.0 & 0xffff != 0 => drop(with(|p| {
             // It may have been switched off in Windows' settings meanwhile.
-            (p.m.autostart, p.due) = (autostart::is_on(autostart::NAME), true);
+            (p.m.autostart, p.due) = (autostart::is_on(autostart::name()), true);
         })),
         // SAFETY: our own window.
         WM_FRONT => unsafe {

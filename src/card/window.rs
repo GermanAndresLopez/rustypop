@@ -1,6 +1,7 @@
 //! The window a card is shown in: borderless, on top, never in focus, and transparent around the card.
 
 use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -22,7 +23,7 @@ use windows::core::{Error, PCWSTR, Result, w};
 use windows_numerics::Matrix3x2;
 
 use super::anim::{FINAL, Spring, model_time, unit};
-use super::gpu::Gpu;
+use super::gpu::{self, Gpu};
 use super::input::{self, Event};
 use super::models::Kind;
 use super::painter::{Card, Painter};
@@ -53,7 +54,7 @@ enum Next {
 }
 
 /// How a card came to its end.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Ending {
     /// Its time was over, or the user sent it away.
     Gone,
@@ -154,9 +155,9 @@ struct CardWindow {
     hover: bool,
     drag: Option<Drag>,
     ending: Ending,
-    /// The card on the screen, and the area it must stay in.
+    /// The card on the screen, and the monitor it is on.
     card: Rect,
-    work: Rect,
+    monitor: Monitor,
     layout: Layout,
     placing: bool,
     glass: Option<GlassOptions>,
@@ -173,6 +174,7 @@ impl Drop for CardWindow {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
 struct Monitor {
     work: Rect,
     scale: f32,
@@ -220,7 +222,17 @@ pub fn animations_off() -> bool {
     asked.is_ok() && !on.as_bool()
 }
 
+/// Monitors came, went or changed since a card last asked.
+static SCREENS: AtomicBool = AtomicBool::new(false);
+
 extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED || msg == WM_SETTINGCHANGE && wp.0 as u32 == SPI_SETWORKAREA.0 {
+        SCREENS.store(true, Ordering::Relaxed);
+        if msg == WM_DPICHANGED {
+            // The card is made again in its new size; Windows need not stretch it.
+            return LRESULT(0);
+        }
+    }
     // SAFETY: the arguments are the ones we were called with.
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
@@ -327,7 +339,7 @@ impl CardWindow {
             drag: None,
             ending: Ending::Gone,
             card,
-            work: monitor.work,
+            monitor,
             layout,
             placing: s.placing,
             glass,
@@ -436,7 +448,7 @@ impl CardWindow {
                     }
                     Dragging::Place => {
                         if d.moved {
-                            self.ending = Ending::Placed(place::own(self.work, self.card));
+                            self.ending = Ending::Placed(place::own(self.monitor.work, self.card));
                             self.leave_at = Some(now + Duration::from_secs(3));
                         }
                     }
@@ -479,7 +491,7 @@ impl CardWindow {
     }
 
     fn move_to(&mut self, x: i32, y: i32) {
-        let (w, c) = (self.work, self.card);
+        let (w, c) = (self.monitor.work, self.card);
         (self.card.x, self.card.y) = (x.min(w.x + w.w - c.w).max(w.x), y.min(w.y + w.h - c.h).max(w.y));
         let r = self.painter.card_rect();
         // SAFETY: our own windows; only their places change.
@@ -568,7 +580,7 @@ impl CardWindow {
 pub fn show(s: &Showing) -> Result<Ending> {
     let mut content = s.content.clone();
     let mut card = CardWindow::new(s, &content)?;
-    let (mut frames, mut lost, begun) = (0u32, 0, Instant::now());
+    let (mut frames, mut lost, mut again, begun) = (0u32, 0, false, Instant::now());
     let mut msg = MSG::default();
     loop {
         // SAFETY: `msg` outlives the calls.
@@ -583,19 +595,25 @@ pub fn show(s: &Showing) -> Result<Ending> {
                 DispatchMessageW(&msg);
             }
         }
+        if SCREENS.swap(false, Ordering::Relaxed) && card.drag.is_none() && monitor(s.settings.monitor).is_ok_and(|m| m != card.monitor) {
+            log::info!("the monitors changed; the card takes its place again");
+            again = true;
+        }
         if let Some(new) = (s.update)().filter(|new| *new != content) {
             let had_level = content.level.is_some();
             content = new;
-            if !card.say(s, &content, had_level)? {
-                let (clock, here, leave_at) = (card.clock, card.here, card.leave_at);
-                // The new one stands in its place before the old one goes.
-                let mut new = CardWindow::new(s, &content)?;
-                new.go_on_from(clock, here, leave_at);
-                new.step()?;
-                card = new;
-            }
+            again |= !card.say(s, &content, had_level)?;
         }
-        match card.step() {
+        if std::mem::take(&mut again) {
+            let (clock, here, leave_at) = (card.clock, card.here, card.leave_at);
+            // The new one stands in its place before the old one goes.
+            let mut new = CardWindow::new(s, &content)?;
+            new.go_on_from(clock, here, leave_at);
+            new.step()?;
+            card = new;
+        }
+        let step = if gpu::pretend_loss(frames) { Err(DXGI_ERROR_DEVICE_REMOVED.into()) } else { card.step() };
+        match step {
             Ok(Next::Draw) => frames += 1,
             Ok(Next::Sleep(until)) => {
                 let wait = until.map_or(u32::MAX, |t| t.saturating_duration_since(Instant::now()).as_millis() as u32 + 1);
@@ -611,7 +629,11 @@ pub fn show(s: &Showing) -> Result<Ending> {
                 lost += 1;
                 let (clock, here, leave_at) = (card.clock, card.here, card.leave_at);
                 drop(card);
-                card = CardWindow::new(s, &content)?;
+                card = CardWindow::new(s, &content).or_else(|_| {
+                    // A driver that starts again needs a moment.
+                    std::thread::sleep(Duration::from_millis(700));
+                    CardWindow::new(s, &content)
+                })?;
                 card.go_on_from(clock, here, leave_at);
             }
             Err(e) => return Err(e),
