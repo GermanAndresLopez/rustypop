@@ -19,6 +19,7 @@ use windows::core::{HSTRING, Interface, Result, w};
 /// Used when the font of the look is not on this PC.
 const FALLBACK_FONT: &str = "Segoe UI";
 
+#[derive(Clone)]
 pub struct Gpu {
     pub device: ID3D11Device,
     pub context: ID3D11DeviceContext,
@@ -105,14 +106,21 @@ pub fn bitmap(gpu: &Gpu, texture: &ID3D11Texture2D, scale: f32, target: bool) ->
     unsafe { gpu.d2d.CreateBitmapFromDxgiSurface(&texture.cast::<IDXGISurface>()?, Some(&props)) }
 }
 
+/// Whether a font of this name is on this PC.
+pub fn has_font(gpu: &Gpu, font: &str) -> Result<bool> {
+    let (mut fonts, mut index, mut found) = (None, 0, false.into());
+    // SAFETY: calls on live objects; the string outlives them.
+    unsafe {
+        gpu.dwrite.GetSystemFontCollection(&mut fonts, false)?;
+        given(fonts)?.FindFamilyName(&HSTRING::from(font), &mut index, &mut found)?;
+    }
+    Ok(found.as_bool())
+}
+
 pub fn text_format(gpu: &Gpu, font: &str, weight: DWRITE_FONT_WEIGHT, size: f32, centered: bool) -> Result<IDWriteTextFormat> {
     // SAFETY: calls on live objects; the strings outlive them.
     unsafe {
-        let mut fonts = None;
-        gpu.dwrite.GetSystemFontCollection(&mut fonts, false)?;
-        let (mut index, mut found) = (0, false.into());
-        given(fonts)?.FindFamilyName(&HSTRING::from(font), &mut index, &mut found)?;
-        let font = if found.as_bool() { font } else { FALLBACK_FONT };
+        let font = if has_font(gpu, font)? { font } else { FALLBACK_FONT };
         let f = gpu.dwrite.CreateTextFormat(&HSTRING::from(font), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
         f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;

@@ -8,6 +8,7 @@ mod pnp;
 mod tracker;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -50,6 +51,20 @@ impl Default for Device {
     fn default() -> Device {
         Device { key: String::new(), name: None, kind: Kind::Generic, why: Why::Unknown, bluetooth: false, battery: None, volume: None }
     }
+}
+
+/// A device the settings can show: connected or only paired.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    pub connected: bool,
+    pub device: Device,
+}
+
+/// What the detector saw last.
+static SEEN: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
+
+pub fn seen() -> Vec<Seen> {
+    SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 pub enum Message {
@@ -104,7 +119,7 @@ impl Detector {
     }
 }
 
-/// Starts looking. `tell` is called on the detector's own thread.
+/// Starts looking. `tell` is called on the detector's own thread, also without events when what `seen` gives has changed.
 pub fn start(tell: impl Fn(Vec<Event>) + Send + 'static) -> std::io::Result<Detector> {
     let (to, from) = channel();
     let own = to.clone();
@@ -196,6 +211,14 @@ fn work(to: Sender<Message>, from: Receiver<Message>, tell: impl Fn(Vec<Event>))
             d.battery = Some(*level);
         }
         next_batteries = connected.iter().any(|d| d.battery.is_some()).then(|| if again { now + BATTERIES } else { next_batteries.unwrap_or(now + BATTERIES) });
+        let paired = wireless(&reports, &batteries).into_iter().filter(|d| !d.0).map(|d| Seen { connected: false, device: d.1 });
+        let seen: Vec<Seen> = connected.iter().map(|d| Seen { connected: true, device: d.clone() }).chain(paired).collect();
+        let changed = {
+            let mut last = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+            let changed = *last != seen;
+            *last = seen;
+            changed
+        };
         let events = tracker.update(now, connected);
         for e in &events {
             if let Event::Left(d) = e {
@@ -209,7 +232,7 @@ fn work(to: Sender<Message>, from: Receiver<Message>, tell: impl Fn(Vec<Event>))
                 }
             }
         }
-        if !events.is_empty() {
+        if changed || !events.is_empty() {
             tell(events);
         }
     }

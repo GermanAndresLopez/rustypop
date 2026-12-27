@@ -93,6 +93,23 @@ pub enum Sound {
     None,
 }
 
+/// A device's colours, in place of those its kind has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    Graphite,
+    Silver,
+    Blue,
+    Coral,
+    Green,
+    Lilac,
+    Sand,
+}
+
+impl Tone {
+    pub const ALL: [Tone; 7] = [Tone::Graphite, Tone::Silver, Tone::Blue, Tone::Coral, Tone::Green, Tone::Lilac, Tone::Sand];
+}
+
 /// What the user chose for one kind of device or for one device. What is not here is as for all.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -103,6 +120,11 @@ pub struct Choice {
     /// Only for one device: which model stands for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// Whether it gets cards at all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_style: Option<ModelStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -143,6 +165,8 @@ pub struct Settings {
 /// The settings that count for one device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chosen {
+    pub show: bool,
+    pub tone: Option<Tone>,
     pub model_style: ModelStyle,
     pub sound_in: Sound,
     pub sound_out: Sound,
@@ -208,6 +232,8 @@ impl Settings {
             own.and_then(of).or_else(|| kind.and_then(of)).unwrap_or(all)
         }
         Chosen {
+            show: first(own, kinds, |c| c.show, true),
+            tone: own.and_then(|c| c.tone).or_else(|| kinds.and_then(|c| c.tone)),
             model_style: first(own, kinds, |c| c.model_style, self.model_style),
             sound_in: first(own, kinds, |c| c.sound_in, self.sound_in),
             sound_out: first(own, kinds, |c| c.sound_out, self.sound_out),
@@ -291,6 +317,10 @@ mod tests {
         assert_eq!(s.chosen("mouse", None).sound_in, Sound::Glass);
         assert_eq!(s.chosen("gamepad", None).sound_in, Sound::Retro);
         let own = s.chosen("gamepad", Some("ab12"));
+        assert!(own.show && own.tone.is_none());
+        let off = Settings::parse(br#"{ "kinds": { "mouse": { "show": false, "tone": "coral" } }, "devices": { "m": { "show": true } } }"#).unwrap();
+        assert_eq!([off.chosen("mouse", None).show, off.chosen("mouse", Some("m")).show], [false, true]);
+        assert_eq!(off.chosen("mouse", Some("m")).tone, Some(Tone::Coral));
         assert_eq!((own.sound_in, own.model_style, own.sound_out), (Sound::Harp, ModelStyle::Retro, Sound::Auto));
     }
 

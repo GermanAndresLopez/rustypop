@@ -1,7 +1,7 @@
-//! The few registry values we read or remove, all under HKEY_CURRENT_USER.
+//! The few registry values we read, write or remove, all under HKEY_CURRENT_USER.
 
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_ANY, RRF_RT_REG_DWORD, RegDeleteKeyValueW, RegGetValueW};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RegSetKeyValueW, RRF_RT_ANY, RRF_RT_REG_DWORD, RegDeleteKeyValueW, RegGetValueW};
 use windows::core::{HSTRING, Result};
 
 pub fn dword(key: &str, name: &str) -> Option<u32> {
@@ -11,6 +11,22 @@ pub fn dword(key: &str, name: &str) -> Option<u32> {
         RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_DWORD, None, Some((&raw mut value).cast()), Some(&mut len))
     };
     (r == ERROR_SUCCESS).then_some(value)
+}
+
+/// The first byte of a binary value.
+pub fn first_byte(key: &str, name: &str) -> Option<u8> {
+    let (mut value, mut len) = ([0u8; 64], 64u32);
+    // SAFETY: the strings outlive the call, and `value` is as large as `len` says.
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_BINARY, None, Some(value.as_mut_ptr().cast()), Some(&mut len))
+    };
+    (r == ERROR_SUCCESS && len > 0).then_some(value[0])
+}
+
+pub fn write(key: &str, name: &str, text: &str) -> Result<()> {
+    let data: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    // SAFETY: `data` is a terminated string as long as the size says; the strings outlive the call.
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), REG_SZ.0, Some(data.as_ptr().cast()), size_of_val(&data[..]) as u32) }.ok()
 }
 
 pub fn exists(key: &str, name: &str) -> bool {

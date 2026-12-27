@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-use windows::Win32::Media::Audio::{PlaySoundW, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
+use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
 use windows::core::PCWSTR;
 
 use crate::card::models::Kind;
@@ -35,6 +35,36 @@ pub fn play(sound: Sound, kind: Kind, leaving: bool, volume: u32) -> Option<Join
         log::warn!("the sound could not be started: {e}");
     })
     .ok()
+}
+
+/// Plays sounds to choose from: a new one cuts the last one off.
+#[derive(Default)]
+pub struct Player(Vec<u8>);
+
+impl Player {
+    pub fn play(&mut self, sound: Sound, kind: Kind, leaving: bool, volume: u32) {
+        self.stop();
+        let sound = for_kind(sound, kind);
+        if sound != Sound::None && volume > 0 {
+            self.0 = wav(&make(sound, kind, leaving), volume);
+            // SAFETY: a whole WAV file that stays where it is until `stop` has ended the playing.
+            let _ = unsafe { PlaySoundW(PCWSTR(self.0.as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
+        }
+    }
+
+    fn stop(&mut self) {
+        if !self.0.is_empty() {
+            // SAFETY: ends what is playing; after that nobody reads the file any more.
+            let _ = unsafe { PlaySoundW(PCWSTR::null(), None, SND_ASYNC) };
+            self.0 = vec![];
+        }
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 /// What "automatic" is for a device.

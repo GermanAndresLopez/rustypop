@@ -21,7 +21,7 @@ use std::ops::Range;
 use super::anim::FINAL;
 use super::math::{Mat4, V3};
 use super::mesh::{Mesh, Shapes, Vertex};
-use crate::config::ModelStyle;
+use crate::config::{ModelStyle, Tone};
 
 /// What the models are written with.
 mod prelude {
@@ -53,7 +53,7 @@ macro_rules! kinds {
             }
 
             /// The colours it has when nobody chose others.
-            fn finish(self) -> Finish {
+            pub fn finish(self) -> Finish {
                 match self { $(Kind::$kind => $finish),* }
             }
 
@@ -107,6 +107,20 @@ const CORAL: Finish = finish(0xf0604a, 0x331516, 0xffd2a6);
 const GREEN: Finish = finish(0x3d7d5e, 0x12271f, 0xa6f0b6);
 const LILAC: Finish = finish(0x9a84dc, 0x231c45, 0xffb0e4);
 const SAND: Finish = finish(0xdbc4a0, 0x3a2f22, 0xff7a45);
+
+impl Finish {
+    pub fn of(tone: Tone) -> Finish {
+        match tone {
+            Tone::Graphite => GRAPHITE,
+            Tone::Silver => SILVER,
+            Tone::Blue => BLUE,
+            Tone::Coral => CORAL,
+            Tone::Green => GREEN,
+            Tone::Lilac => LILAC,
+            Tone::Sand => SAND,
+        }
+    }
+}
 
 /// A colour as light: 0xRRGGBB without the sRGB curve.
 pub fn linear(rgb: u32) -> V3 {
@@ -255,8 +269,8 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn new(kind: Kind, style: ModelStyle) -> Model {
-        kind.build(Builder { finish: kind.finish(), shapes: Shapes { low: style == ModelStyle::Retro }, clay: style == ModelStyle::Clay, hologram: style == ModelStyle::Hologram, parts: vec![], screen: None })
+    pub fn new(kind: Kind, style: ModelStyle, tone: Option<Tone>) -> Model {
+        kind.build(Builder { finish: tone.map_or_else(|| kind.finish(), Finish::of), shapes: Shapes { low: style == ModelStyle::Retro }, clay: style == ModelStyle::Clay, hologram: style == ModelStyle::Hologram, parts: vec![], screen: None })
     }
 
     /// How every part stands at second `t`.
@@ -365,7 +379,7 @@ mod tests {
         for &kind in Kind::ALL {
             assert_eq!(Kind::named(kind.id()), Some(kind));
             for style in [ModelStyle::Premium, ModelStyle::Retro, ModelStyle::Clay, ModelStyle::Hologram] {
-                let m = Model::new(kind, style);
+                let m = Model::new(kind, style, None);
                 assert!(m.indices.iter().all(|i| (*i as usize) < m.vertices.len()));
                 for b in &m.batches {
                     let wrong = inside_out(&m.vertices, &m.indices[b.indices.start as usize..b.indices.end as usize]);
@@ -388,7 +402,7 @@ mod tests {
     #[test]
     fn models_stay_light() {
         for &kind in Kind::ALL {
-            let n = Model::new(kind, ModelStyle::Premium).indices.len() / 3;
+            let n = Model::new(kind, ModelStyle::Premium, None).indices.len() / 3;
             assert!(n < 90_000, "{kind:?} has {n} triangles");
         }
     }

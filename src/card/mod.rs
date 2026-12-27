@@ -1,7 +1,7 @@
 //! The card: what it says, how it is laid out, how it is drawn and the window it lives in.
 
 pub mod anim;
-mod gpu;
+pub mod gpu;
 mod input;
 mod math;
 mod mesh;
@@ -9,7 +9,7 @@ pub mod models;
 pub mod painter;
 pub mod picture;
 pub mod place;
-mod scene;
+pub mod scene;
 mod screen;
 mod studio;
 pub mod window;

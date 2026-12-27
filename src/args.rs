@@ -25,6 +25,8 @@ pub struct Args {
     pub position: Option<String>,
     /// The card for a device that goes away.
     pub leaving: bool,
+    /// With `--render settings`: which page.
+    pub page: Option<String>,
     /// `--place`: a card to drag to the place where cards shall appear.
     pub place: bool,
     /// `--list-devices`: what is found and why it was taken for what it is.
@@ -50,6 +52,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
             "--model" => out.model = value(),
             "--sound" => out.sound = value(),
             "--position" => out.position = value(),
+            "--page" => out.page = value(),
             "--leaving" => out.leaving = true,
             "--place" => out.place = true,
             "--list-devices" => out.list_devices = true,

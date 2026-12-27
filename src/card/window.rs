@@ -29,7 +29,7 @@ use super::painter::{Card, Painter};
 use super::place::{self, Rect};
 use super::scene::Shot;
 use super::{Content, Layout, MARGIN, Skin};
-use crate::config::{FrameRate, ModelStyle, MonitorChoice, Settings};
+use crate::config::{FrameRate, ModelStyle, MonitorChoice, Settings, Tone};
 use crate::look::Look;
 
 const CLASS: PCWSTR = w!("RustyPop.Card");
@@ -69,6 +69,7 @@ pub enum Ending {
 pub struct Showing<'a> {
     pub kind: Kind,
     pub model_style: ModelStyle,
+    pub tone: Option<Tone>,
     pub content: &'a Content,
     /// Something new to say, if there is.
     pub update: &'a dyn Fn() -> Option<Content>,
@@ -212,7 +213,7 @@ fn on_battery() -> bool {
     unsafe { GetSystemPowerStatus(&mut s) }.is_ok() && s.ACLineStatus == 0
 }
 
-fn animations_off() -> bool {
+pub fn animations_off() -> bool {
     let mut on = windows::core::BOOL(1);
     // SAFETY: this question writes one BOOL.
     let asked = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
@@ -246,7 +247,7 @@ impl CardWindow {
         let layout = Layout::new(settings.card_size, content.level.is_some(), look.text_percent as f32 / 100.0);
         let card = place::card(monitor.work, layout.size, scale, settings.position, settings.own_position);
         let skin = Skin::new(settings.card_style, look);
-        let shown = Card { kind: s.kind, model_style: s.model_style, content, layout, skin, font: &look.font, scale };
+        let shown = Card { kind: s.kind, model_style: s.model_style, tone: s.tone, content, layout, skin, font: &look.font, scale };
         let size = shown.window_size();
         let px = |v: f32| (v * scale).round() as i32;
         let window = make_window(Rect { x: card.x - px(MARGIN[0]), y: card.y - px(MARGIN[1]), w: size[0] as i32, h: size[1] as i32 })?;

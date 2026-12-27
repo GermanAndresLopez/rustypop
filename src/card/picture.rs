@@ -4,7 +4,7 @@ use std::path::Path;
 
 use windows::Win32::Foundation::GENERIC_WRITE;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
+    D3D11_BIND_RENDER_TARGET, ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Imaging::{
@@ -20,7 +20,11 @@ use super::scene::Shot;
 pub fn save(card: &Card, time: f32, out: &Path) -> Result<()> {
     let gpu = Gpu::new()?;
     let painter = Painter::new(&gpu, card)?;
-    let size = card.window_size();
+    save_drawn(&gpu, card.window_size(), out, |target| painter.paint(&gpu, target, Shot { time, still: false, spin: 0.0 }))
+}
+
+/// Whatever `draw` puts into a texture of `size`.
+pub fn save_drawn(gpu: &Gpu, size: [u32; 2], out: &Path, draw: impl FnOnce(&ID3D11Texture2D) -> Result<()>) -> Result<()> {
     let desc = D3D11_TEXTURE2D_DESC {
         Width: size[0],
         Height: size[1],
@@ -40,7 +44,7 @@ pub fn save(card: &Card, time: f32, out: &Path) -> Result<()> {
         gpu.device.CreateTexture2D(&desc, None, Some(&mut target))?;
         gpu.device.CreateTexture2D(&read_back, None, Some(&mut staging))?;
         let (target, staging) = (given(target)?, given(staging)?);
-        painter.paint(&gpu, &target, Shot { time, still: false, spin: 0.0 })?;
+        draw(&target)?;
         gpu.context.CopyResource(&staging, &target);
         let mut map = D3D11_MAPPED_SUBRESOURCE::default();
         gpu.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;

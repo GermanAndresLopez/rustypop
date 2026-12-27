@@ -22,7 +22,7 @@ use super::anim::unit;
 use super::models::Kind;
 use super::scene::{Scene, Shot};
 use super::{Area, Content, Layout, MARGIN, Skin};
-use crate::config::ModelStyle;
+use crate::config::{ModelStyle, Tone};
 use crate::look::Color;
 
 /// The retro style is drawn with no more lines than this and then enlarged.
@@ -56,6 +56,8 @@ fn straight(c: Color) -> [f32; 4] {
 pub struct Card<'a> {
     pub kind: Kind,
     pub model_style: ModelStyle,
+    /// Its colours; without them those of its kind.
+    pub tone: Option<Tone>,
     pub content: &'a Content,
     pub layout: Layout,
     pub skin: Skin,
@@ -115,7 +117,7 @@ impl Painter {
         // Whole pixels of the retro style, each as large as `pixel` of the screen's.
         let view = [px(l.model[2]) as u32, px(l.model[3]) as u32];
         let pixel = if card.model_style == ModelStyle::Retro { view[1].div_ceil(RETRO_LINES) } else { 1 };
-        let scene = Scene::new(gpu, card.kind, card.model_style, card.skin.ink, view.map(|v| v / pixel))?;
+        let scene = Scene::new(gpu, card.kind, card.model_style, card.tone, card.skin.ink, view.map(|v| v / pixel))?;
         let size = card.window_size();
         let desc = D3D11_TEXTURE2D_DESC {
             Width: size[0],

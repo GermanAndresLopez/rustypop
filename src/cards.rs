@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
@@ -20,13 +21,29 @@ use crate::card::models::Kind;
 use crate::card::window::{Ending, Showing, show};
 use crate::card::{Content, Level};
 use crate::config::{self, Settings};
-use crate::devices::{Device, Event, LOW};
+use crate::devices::{self, Device, Event, LOW};
 use crate::lang::Texts;
 use crate::look::Look;
 use crate::sound;
 
 /// More arrivals than this at once share one card.
 const MANY: usize = 3;
+
+/// `None`: no pause; `Some(None)`: until the user ends it.
+static PAUSE: Mutex<Option<Option<Instant>>> = Mutex::new(None);
+
+pub fn pause(pause: Option<Option<Duration>>) {
+    *PAUSE.lock().unwrap_or_else(|e| e.into_inner()) = pause.map(|p| p.map(|d| Instant::now() + d));
+}
+
+/// The pause that holds now, and how much of it is left.
+pub fn paused() -> Option<Option<Duration>> {
+    match *PAUSE.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some(Some(until)) => until.checked_duration_since(Instant::now()).map(Some),
+        Some(None) => Some(None),
+        None => None,
+    }
+}
 
 /// What has happened and has not been shown yet.
 static WAITING: Mutex<VecDeque<Event>> = Mutex::new(VecDeque::new());
@@ -40,12 +57,18 @@ pub fn add(events: Vec<Event>) {
     waiting().extend(events);
 }
 
+/// What it is, for the user or for us.
+fn kind_of(d: &Device, settings: &Settings) -> Kind {
+    settings.devices.get(&d.key).and_then(|c| c.kind.as_deref()).and_then(Kind::named).unwrap_or(d.kind)
+}
+
 /// The next card's events: one, or all arrivals when there are many.
 fn next(queue: &mut VecDeque<Event>, settings: &Settings) -> Vec<Event> {
+    let wanted = |d: &Device| settings.chosen(kind_of(d, settings).id(), Some(&d.key)).show;
     queue.retain(|e| match e {
-        Event::Arrived(_) => true,
-        Event::Left(_) => settings.card_on_disconnect,
-        Event::LowBattery(_) => settings.low_battery_alert,
+        Event::Arrived(d) => wanted(d),
+        Event::Left(d) => settings.card_on_disconnect && wanted(d),
+        Event::LowBattery(d) => settings.low_battery_alert && wanted(d),
         // It belongs to a card that is on the screen, or to none.
         Event::Updated(_) => false,
     });
@@ -56,6 +79,11 @@ fn next(queue: &mut VecDeque<Event>, settings: &Settings) -> Vec<Event> {
         return Vec::from(many);
     }
     queue.pop_front().into_iter().collect()
+}
+
+/// What the card of a device that arrives would say.
+pub fn arrival(d: &Device, name: Option<&str>, texts: &Texts) -> Content {
+    content(&Event::Arrived(d.clone()), name, texts)
 }
 
 /// What a card says about a device.
@@ -104,10 +132,10 @@ pub fn show_waiting(file: Option<&Path>, look: &dyn Fn() -> (Look, &'static Text
         let settings = file.map_or_else(Settings::default, |f| config::load(f).settings);
         let events = next(&mut waiting(), &settings);
         let Some(event) = events.first() else { return };
-        if busy() {
+        if paused().is_some() || busy() {
             // What was missed is not shown later.
             waiting().clear();
-            log::info!("no card: the screen is taken");
+            log::info!("no card: paused, or the screen is taken");
             return;
         }
         let (look, texts) = look();
@@ -115,7 +143,7 @@ pub fn show_waiting(file: Option<&Path>, look: &dyn Fn() -> (Look, &'static Text
         let choice = settings.devices.get(&d.key);
         let own_name = choice.and_then(|c| c.name.as_deref()).filter(|n| !n.trim().is_empty());
         let many = events.len() > 1;
-        let kind = if many { Kind::Generic } else { choice.and_then(|c| c.kind.as_deref()).and_then(Kind::named).unwrap_or(d.kind) };
+        let kind = if many { Kind::Generic } else { kind_of(d, &settings) };
         let chosen = settings.chosen(kind.id(), (!many).then_some(d.key.as_str()));
         let said = if many { group(&events, &settings, texts) } else { content(event, own_name, texts) };
         let update = || {
@@ -127,13 +155,66 @@ pub fn show_waiting(file: Option<&Path>, look: &dyn Fn() -> (Look, &'static Text
         if settings.sound {
             drop(sound::play(if leaving { chosen.sound_out } else { chosen.sound_in }, kind, leaving, settings.volume));
         }
-        let showing = Showing { kind, model_style: chosen.model_style, content: &said, update: &update, settings: &settings, look: &look, placing: false };
+        let showing = Showing { kind, model_style: chosen.model_style, tone: chosen.tone, content: &said, update: &update, settings: &settings, look: &look, placing: false };
         match show(&showing) {
             Ok(Ending::Quit) => return,
             Ok(Ending::Clicked) if !leaving => open(d),
             Ok(_) => {}
             Err(e) => log::error!("a card cannot be shown: {e}"),
         }
+    }
+}
+
+/// A card without a device, to see how it looks: what is chosen for `kind`, or for the device `key`.
+pub fn show_demo(kind: Kind, key: Option<&str>, file: Option<&Path>, look: &Look, texts: &Texts) {
+    let settings = file.map_or_else(Settings::default, |f| config::load(f).settings);
+    let chosen = settings.chosen(kind.id(), key);
+    let own_name = key.and_then(|k| settings.devices.get(k)).and_then(|c| c.name.clone());
+    // A real device says only what is known about it.
+    let said = match key {
+        Some(k) => {
+            let d = devices::seen().into_iter().find(|s| s.device.key == k).map(|s| s.device);
+            arrival(&d.unwrap_or(Device { kind, ..Device::default() }), own_name.as_deref(), texts)
+        }
+        None => example(kind, texts, false),
+    };
+    if settings.sound {
+        drop(sound::play(chosen.sound_in, kind, false, settings.volume));
+    }
+    let showing = Showing { kind, model_style: chosen.model_style, tone: chosen.tone, content: &said, update: &|| None, settings: &settings, look, placing: false };
+    if let Err(e) = show(&showing) {
+        log::error!("a card cannot be shown: {e}");
+    }
+}
+
+/// The card the user drags to where cards shall appear. The place is saved.
+pub fn place(file: &Path, look: &Look, texts: &Texts) -> Result<(), String> {
+    let content = Content { title: texts.place_title.into(), state: texts.place_hint.into(), level: None };
+    let settings = config::load(file).settings;
+    let showing = Showing { kind: Kind::Generic, model_style: settings.model_style, tone: None, content: &content, update: &|| None, settings: &settings, look, placing: true };
+    if let Ending::Placed(at) = show(&showing).map_err(|e| format!("the card cannot be shown: {e}"))? {
+        // Read again: they may have been changed while the card was on the screen.
+        let mut now = config::load(file).settings;
+        (now.position, now.own_position) = (config::Position::Custom, at);
+        now.save(file).map_err(|e| format!("the place cannot be saved: {e}"))?;
+    }
+    Ok(())
+}
+
+/// What a demo card says: made-up values, never shown for a real device.
+pub fn example(kind: Kind, texts: &Texts, leaving: bool) -> Content {
+    let drive = matches!(kind, Kind::Usb | Kind::Ssd);
+    let level = match kind {
+        Kind::Usb => Some(Level { text: format!("40 GB {}", texts.free), filled: 0.38, low: false }),
+        Kind::Ssd => Some(Level { text: format!("612 GB {}", texts.free), filled: 0.39, low: false }),
+        Kind::Microphone | Kind::Webcam | Kind::Generic => None,
+        Kind::Mouse => Some(Level { text: "14 %".into(), filled: 0.14, low: true }),
+        _ => Some(Level { text: "82 %".into(), filled: 0.82, low: false }),
+    };
+    Content {
+        title: texts.name(kind).into(),
+        state: if leaving { texts.disconnected } else if drive { texts.ready } else { texts.connected }.into(),
+        level: level.filter(|_| !leaving),
     }
 }
 
@@ -229,6 +310,26 @@ mod tests {
         q.push_front(Event::LowBattery(device("e")));
         assert_eq!(next(&mut q, &s).len(), 4);
         assert_eq!(next(&mut q, &s), [Event::LowBattery(device("e"))]);
+    }
+
+    #[test]
+    fn a_kind_that_is_switched_off_gets_no_card() {
+        let s = Settings::parse(br#"{ "kinds": { "mouse": { "show": false } }, "devices": { "b": { "kind": "pen" } } }"#).unwrap();
+        let mut q: VecDeque<Event> = ["a", "b"].map(|k| Event::Arrived(device(k))).into();
+        assert_eq!(next(&mut q, &s), [Event::Arrived(device("b"))]);
+    }
+
+    #[test]
+    fn a_pause_ends_by_itself() {
+        pause(Some(Some(Duration::from_secs(60))));
+        assert!(paused().is_some_and(|p| p.is_some()));
+        pause(Some(Some(Duration::ZERO)));
+        std::thread::sleep(Duration::from_millis(2));
+        assert!(paused().is_none());
+        pause(Some(None));
+        assert_eq!(paused(), Some(None));
+        pause(None);
+        assert!(paused().is_none());
     }
 
     #[test]

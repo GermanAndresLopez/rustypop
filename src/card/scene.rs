@@ -13,7 +13,7 @@ use super::mesh::Vertex;
 use super::models::{Batch, Kind, Model, Pattern, linear};
 use super::screen::Screen;
 use super::studio;
-use crate::config::ModelStyle;
+use crate::config::{ModelStyle, Tone};
 
 const SHADOW_SIZE: u32 = 1024;
 const EYE: V3 = [0.0, 0.75, 8.6];
@@ -112,8 +112,8 @@ fn texture(gpu: &Gpu, desc: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11Texture2D> {
 
 impl Scene {
     /// `size` is the picture's, in pixels.
-    pub fn new(gpu: &Gpu, kind: Kind, style: ModelStyle, ink: bool, size: [u32; 2]) -> Result<Scene> {
-        let model = Model::new(kind, style);
+    pub fn new(gpu: &Gpu, kind: Kind, style: ModelStyle, tone: Option<Tone>, ink: bool, size: [u32; 2]) -> Result<Scene> {
+        let model = Model::new(kind, style, tone);
         let screen = model.screen.map(|s| Screen::new(gpu, s, model.finish, size[1])).transpose()?;
         let light = studio::build();
         let d = &gpu.device;
