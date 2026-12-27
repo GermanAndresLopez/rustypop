@@ -20,9 +20,21 @@ pub enum CardStyle {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CardSize {
-    #[default]
     Large,
+    #[default]
     Compact,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameRate {
+    /// 60 frames a second on mains, 30 on battery.
+    Auto,
+    #[serde(rename = "30")]
+    Thirty,
+    #[default]
+    #[serde(rename = "60")]
+    Sixty,
 }
 
 /// How the 3D model is drawn.
@@ -76,6 +88,11 @@ pub struct Settings {
     pub monitor: MonitorChoice,
     /// How long a card stays; 0 is until it is closed.
     pub duration_seconds: u32,
+    pub frame_rate: FrameRate,
+    /// A short card also when a device goes away.
+    pub card_on_disconnect: bool,
+    /// Tell when a connected device's battery runs low, not only when it connects.
+    pub low_battery_alert: bool,
     pub sound: bool,
     pub sound_pack: SoundPack,
     /// 0 to 100.
@@ -91,7 +108,10 @@ impl Default for Settings {
             position: Position::default(),
             monitor: MonitorChoice::default(),
             duration_seconds: 5,
-            sound: false,
+            frame_rate: FrameRate::default(),
+            card_on_disconnect: false,
+            low_battery_alert: true,
+            sound: true,
             sound_pack: SoundPack::default(),
             volume: 60,
         }
@@ -176,15 +196,18 @@ mod tests {
     }
 
     #[test]
-    fn sound_is_off_out_of_the_box() {
-        assert!(!Settings::default().sound);
+    fn what_the_user_chose_out_of_the_box() {
+        let s = Settings::default();
+        assert!(s.sound && s.low_battery_alert && !s.card_on_disconnect);
+        assert_eq!((s.card_size, s.frame_rate), (CardSize::Compact, FrameRate::Sixty));
+        assert_eq!(Settings::parse(br#"{ "frame_rate": "30" }"#).unwrap().frame_rate, FrameRate::Thirty);
     }
 
     #[test]
     fn settings_survive_a_round_trip() {
         let path = folder("round").join("settings.json");
         assert!(load(&path).first_run);
-        let s = Settings { model_style: ModelStyle::Clay, sound: true, ..Settings::default() };
+        let s = Settings { model_style: ModelStyle::Clay, sound: false, ..Settings::default() };
         s.save(&path).unwrap();
         s.save(&path).unwrap(); // over an existing file
         let back = load(&path);

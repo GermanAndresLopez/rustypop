@@ -10,6 +10,15 @@ pub struct Args {
     pub uninstall: bool,
     /// `--startup`: Windows started us at sign-in, so no window is opened.
     pub startup: bool,
+    /// `--demo <model>`: show one card without a device.
+    pub demo: Option<String>,
+    /// `--render <model>`: draw one frame into `--out`, without a window.
+    pub render: Option<String>,
+    pub out: Option<String>,
+    pub time: Option<String>,
+    pub style: Option<String>,
+    pub size: Option<String>,
+    pub scale: Option<String>,
 }
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
@@ -21,6 +30,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
         match arg.as_str() {
             "--theme" => out.theme = value(),
             "--lang" => out.lang = value(),
+            "--demo" => out.demo = value(),
+            "--render" => out.render = value(),
+            "--out" => out.out = value(),
+            "--time" => out.time = value(),
+            "--style" => out.style = value(),
+            "--size" => out.size = value(),
+            "--scale" => out.scale = value(),
             "--uninstall" => out.uninstall = true,
             "--startup" => out.startup = true,
             // `--settings` is what a plain start does too: both open the settings.

@@ -3,8 +3,10 @@
 
 mod args;
 mod autostart;
+mod card;
 mod config;
 mod instance;
+mod lang;
 mod logging;
 mod look;
 mod paths;
@@ -15,13 +17,19 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage,
     WM_APP, WM_CLOSE, WM_DESTROY, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::w;
 
+use card::models::Kind;
+use card::painter::Card;
+use card::{Content, Layout, Level, Skin};
+use lang::Lang;
 use look::{Look, Read};
 
 /// `look.json` may have changed.
@@ -63,6 +71,11 @@ fn main() -> ExitCode {
     if args.uninstall {
         return uninstall();
     }
+    // SAFETY: called before the first window is made. It fails on a Windows without it, which then scales our windows itself.
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    if args.demo.is_some() || args.render.is_some() {
+        return tools(&args);
+    }
     let _lock = match instance::lock() {
         Ok(Some(lock)) => lock,
         Ok(None) => {
@@ -100,6 +113,64 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `--demo` and `--render`: a card without a device. They run beside a RustyPop that is already there.
+fn tools(args: &args::Args) -> ExitCode {
+    // SAFETY: lets the messages below reach the console we were started from; without one there is nobody to read them.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    match try_tools(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            log::error!("{e}");
+            eprintln!("rustypop: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn try_tools(args: &args::Args) -> Result<(), String> {
+    fn choice<T: serde::de::DeserializeOwned>(name: &str, value: &Option<String>, or: T) -> Result<T, String> {
+        let Some(v) = value else { return Ok(or) };
+        serde_json::from_value(v.as_str().into()).map_err(|_| format!("{name}: \"{v}\" is not known"))
+    }
+    let number = |name: &str, value: &Option<String>, or: f32, most: f32| match value {
+        None => Ok(or),
+        Some(v) => v.parse::<f32>().ok().filter(|n| (0.0..=most).contains(n)).ok_or_else(|| format!("{name}: \"{v}\" is not a number from 0 to {most}")),
+    };
+    let id = args.render.as_ref().or(args.demo.as_ref()).map_or("", String::as_str);
+    let kind = Kind::named(id).ok_or_else(|| format!("\"{id}\" is not a model; there are: {}", Kind::ALL.map(Kind::id).join(", ")))?;
+
+    let mut settings = paths::data_dir().map_or_else(config::Settings::default, |d| config::load(&d.join("settings.json")).settings);
+    settings.card_style = choice("--style", &args.style, settings.card_style)?;
+    settings.card_size = choice("--size", &args.size, settings.card_size)?;
+    let mut look = Look::of_windows(args.theme.as_deref());
+    if args.theme.is_none()
+        && let Read::Look(l) = look::read(std::env::var_os("RUSTYFILES_LOOK").map(PathBuf::from).as_deref())
+    {
+        look = l;
+    }
+    let texts = Lang::choose(args.lang.as_deref().or(look.language.as_deref()), None).texts();
+    let content = Content {
+        title: format!("{} (64 GB)", texts.usb_drive),
+        state: texts.ready.into(),
+        level: Some(Level { text: format!("40 GB {}", texts.free), filled: 0.38, low: false }),
+    };
+    if args.render.is_none() {
+        return card::window::show(kind, &content, &settings, &look).map_err(|e| format!("the card cannot be shown: {e}"));
+    }
+    let out = args.out.as_ref().ok_or("--render needs --out <file.png>")?;
+    let scale = number("--scale", &args.scale, 1.0, 4.0)?.max(0.5);
+    let shown = Card {
+        kind,
+        content: &content,
+        layout: Layout::new(settings.card_size, true, look.text_percent as f32 / 100.0),
+        skin: Skin::new(settings.card_style, &look),
+        font: &look.font,
+        scale,
+    };
+    let time = number("--time", &args.time, card::anim::FINAL, 60.0)?;
+    card::picture::save(&shown, time, out.as_ref()).map_err(|e| format!("the picture cannot be made: {e}"))
 }
 
 /// Undoes what is outside our folder. Safe to run any number of times.

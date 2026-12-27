@@ -1,0 +1,90 @@
+//! One frame of a card as a PNG file, without a window: `--render`.
+
+use std::path::Path;
+
+use windows::Win32::Foundation::GENERIC_WRITE;
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_BIND_RENDER_TARGET, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
+};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA, IWICImagingFactory, WICBitmapEncoderNoCache,
+};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
+use windows::core::{HSTRING, Result};
+
+use super::gpu::{Gpu, given};
+use super::painter::{Card, Painter};
+use super::scene::Shot;
+
+pub fn save(card: &Card, time: f32, out: &Path) -> Result<()> {
+    let gpu = Gpu::new()?;
+    let painter = Painter::new(&gpu, card)?;
+    let size = card.layout.window_size().map(|v| (v * card.scale).ceil() as u32);
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: size[0],
+        Height: size[1],
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+        ..Default::default()
+    };
+    let read_back = D3D11_TEXTURE2D_DESC { Usage: D3D11_USAGE_STAGING, BindFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, ..desc };
+    let (mut target, mut staging) = (None, None);
+    // SAFETY: the textures are of the size the painter and the copy expect; the mapped memory is read row by row within its pitch and
+    // only until it is unmapped.
+    let pixels = unsafe {
+        gpu.device.CreateTexture2D(&desc, None, Some(&mut target))?;
+        gpu.device.CreateTexture2D(&read_back, None, Some(&mut staging))?;
+        let (target, staging) = (given(target)?, given(staging)?);
+        painter.paint(&gpu, &target, size, Shot { time, still: false })?;
+        gpu.context.CopyResource(&staging, &target);
+        let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+        gpu.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+        let mut pixels = Vec::with_capacity((size[0] * size[1] * 4) as usize);
+        for y in 0..size[1] as usize {
+            pixels.extend_from_slice(std::slice::from_raw_parts(map.pData.cast::<u8>().add(y * map.RowPitch as usize), size[0] as usize * 4));
+        }
+        gpu.context.Unmap(&staging, 0);
+        pixels
+    };
+    write_png(&straight(pixels), size, out)
+}
+
+/// PNG keeps colours that are not multiplied by the alpha.
+fn straight(mut pixels: Vec<u8>) -> Vec<u8> {
+    for p in pixels.as_chunks_mut::<4>().0 {
+        let a = p[3] as u32;
+        if a > 0 && a < 255 {
+            for c in &mut p[..3] {
+                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    pixels
+}
+
+fn write_png(pixels: &[u8], size: [u32; 2], out: &Path) -> Result<()> {
+    // SAFETY: the pixels are `size` large with four bytes each; COM stays initialised until the process ends.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let stream = wic.CreateStream()?;
+        stream.InitializeFromFilename(&HSTRING::from(out), GENERIC_WRITE.0)?;
+        let encoder = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+        encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+        let mut frame = None;
+        encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
+        let frame = given(frame)?;
+        frame.Initialize(None)?;
+        frame.SetSize(size[0], size[1])?;
+        let mut format = GUID_WICPixelFormat32bppBGRA;
+        frame.SetPixelFormat(&mut format)?;
+        frame.WritePixels(size[1], size[0] * 4, pixels)?;
+        frame.Commit()?;
+        encoder.Commit()
+    }
+}
