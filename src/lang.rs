@@ -41,6 +41,9 @@ pub struct Texts {
     pub ready: &'static str,
     /// Follows an amount: "40 GB free".
     pub free: &'static str,
+    pub low_battery: &'static str,
+    /// Follows a number: "4 devices connected".
+    pub devices: &'static str,
     pub place_title: &'static str,
     pub place_hint: &'static str,
     /// In the order of `Kind::ALL`.
@@ -58,6 +61,8 @@ const EN: Texts = Texts {
     disconnected: "Disconnected",
     ready: "Ready to use",
     free: "free",
+    low_battery: "Low battery",
+    devices: "devices connected",
     place_title: "Drag me anywhere",
     place_hint: "Cards will appear here",
     names: [
@@ -70,6 +75,8 @@ const ES: Texts = Texts {
     disconnected: "Desconectado",
     ready: "Lista para usar",
     free: "libres",
+    low_battery: "Batería baja",
+    devices: "dispositivos conectados",
     place_title: "Arrástrame",
     place_hint: "Las tarjetas saldrán aquí",
     names: [

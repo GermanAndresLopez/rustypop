@@ -27,6 +27,8 @@ pub struct Args {
     pub leaving: bool,
     /// `--place`: a card to drag to the place where cards shall appear.
     pub place: bool,
+    /// `--list-devices`: what is found and why it was taken for what it is.
+    pub list_devices: bool,
 }
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
@@ -50,6 +52,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
             "--position" => out.position = value(),
             "--leaving" => out.leaving = true,
             "--place" => out.place = true,
+            "--list-devices" => out.list_devices = true,
             "--uninstall" => out.uninstall = true,
             "--startup" => out.startup = true,
             // `--settings` is what a plain start does too: both open the settings.

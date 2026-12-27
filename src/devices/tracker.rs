@@ -1,0 +1,238 @@
+//! Decides which changes deserve a card. It is told what is connected and when; it asks nobody.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use super::Device;
+use crate::card::models::Kind;
+
+/// Who comes back sooner than this was never really away.
+const BRIEF: Duration = Duration::from_secs(10);
+/// Wireless mice, keyboards and pens switch their radio off to save power, and so may others: coming back from such a nap is no news.
+const NAP: Duration = Duration::from_secs(2 * 60 * 60);
+/// Who has come back this often after a brief absence is taken for one that naps, whatever it is.
+const BLINKS: u32 = 3;
+/// A radio that is lost for less than this has not left: some devices drop their connection every few seconds.
+const LOST: Duration = Duration::from_millis(2500);
+/// For this long after arriving, what becomes known later is still told.
+const FRESH: Duration = Duration::from_secs(12);
+/// A battery is low from here on, and has to be charged above the second before it is told again.
+pub const LOW: u8 = 20;
+const CHARGED: u8 = 30;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Arrived(Device),
+    /// More is known about a device that has just arrived.
+    Updated(Device),
+    Left(Device),
+    LowBattery(Device),
+}
+
+struct Known {
+    device: Device,
+    since: Instant,
+    told_low: bool,
+    /// Since when it is not there any more.
+    lost: Option<Instant>,
+    blinks: u32,
+}
+
+impl Known {
+    fn naps(&self) -> bool {
+        self.device.bluetooth && (matches!(self.device.kind, Kind::Mouse | Kind::Keyboard | Kind::Pen) || self.blinks >= BLINKS)
+    }
+}
+
+/// What is remembered of a device that left a short while ago.
+struct Gone {
+    at: Instant,
+    until: Instant,
+    told_low: bool,
+    blinks: u32,
+}
+
+#[derive(Default)]
+pub struct Tracker {
+    here: HashMap<String, Known>,
+    gone: HashMap<String, Gone>,
+    /// Until then everything that comes counts as having been there.
+    quiet_until: Option<Instant>,
+    begun: bool,
+}
+
+impl Tracker {
+    /// The PC wakes up: its devices come back one after the other, and none of them is news.
+    pub fn quiet(&mut self, until: Instant) {
+        self.quiet_until = Some(until);
+    }
+
+    /// When somebody who is lost will have left.
+    pub fn due(&self) -> Option<Instant> {
+        self.here.values().filter_map(|k| k.lost).min().map(|t| t + LOST)
+    }
+
+    /// All that is connected now. The first time nothing is told.
+    pub fn update(&mut self, now: Instant, connected: Vec<Device>) -> Vec<Event> {
+        let silent = !self.begun || self.quiet_until.is_some_and(|t| now < t);
+        self.begun = true;
+        self.gone.retain(|_, g| now < g.until);
+        let mut events = vec![];
+
+        let left: Vec<String> = self.here.keys().filter(|k| !connected.iter().any(|d| d.key == **k)).cloned().collect();
+        for key in left {
+            let Some(k) = self.here.get_mut(&key) else { continue };
+            let since = *k.lost.get_or_insert(now);
+            if k.device.bluetooth && now - since < LOST {
+                continue;
+            }
+            if let Some(k) = self.here.remove(&key) {
+                let naps = k.naps();
+                let until = since + if naps { NAP } else { BRIEF };
+                self.gone.insert(key, Gone { at: since, until, told_low: k.told_low, blinks: k.blinks });
+                if !silent && !naps && self.quiet_until.is_none_or(|t| since >= t) {
+                    events.push(Event::Left(k.device));
+                }
+            }
+        }
+        for device in connected {
+            let low = device.battery.is_some_and(|b| b <= LOW);
+            match self.here.get_mut(&device.key) {
+                None => {
+                    let gone = self.gone.remove(&device.key);
+                    let brief = gone.is_some();
+                    if !silent && !brief {
+                        events.push(Event::Arrived(device.clone()));
+                    }
+                    // A card that says how full the battery is has told it.
+                    let told_low = low && !silent && !brief || gone.as_ref().is_some_and(|g| g.told_low);
+                    let blinks = gone.map_or(0, |g| g.blinks + u32::from(now - g.at < BRIEF));
+                    self.here.insert(device.key.clone(), Known { device, since: now, told_low, lost: None, blinks });
+                }
+                Some(k) => {
+                    k.blinks += u32::from(k.lost.take().is_some());
+                    if device != k.device {
+                        if now - k.since < FRESH {
+                            events.push(Event::Updated(device.clone()));
+                            k.told_low |= low;
+                        }
+                        k.device = device.clone();
+                    }
+                    if low && !k.told_low && !silent {
+                        k.told_low = true;
+                        events.push(Event::LowBattery(device));
+                    } else if k.told_low && k.device.battery.is_some_and(|b| b >= CHARGED) {
+                        k.told_low = false;
+                    }
+                }
+            }
+        }
+        events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(key: &str, battery: Option<u8>) -> Device {
+        Device { key: key.into(), battery, kind: Kind::Mouse, ..Device::default() }
+    }
+    fn s(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    #[test]
+    fn what_was_there_is_no_news() {
+        let (mut t, now) = (Tracker::default(), Instant::now());
+        assert_eq!(t.update(now, vec![device("a", None)]), []);
+        assert_eq!(t.update(now + s(1), vec![device("a", None), device("b", None)]), [Event::Arrived(device("b", None))]);
+        assert_eq!(t.update(now + s(2), vec![device("a", None), device("b", None)]), []);
+        assert_eq!(t.update(now + s(3), vec![device("b", None)]), [Event::Left(device("a", None))]);
+    }
+
+    #[test]
+    fn a_brief_absence_shows_no_second_card() {
+        let (mut t, now) = (Tracker::default(), Instant::now());
+        t.update(now, vec![device("a", None)]);
+        t.update(now + s(20), vec![]);
+        assert_eq!(t.update(now + s(25), vec![device("a", None)]), []);
+        t.update(now + s(40), vec![]);
+        assert_eq!(t.update(now + s(51), vec![device("a", None)]), [Event::Arrived(device("a", None))]);
+    }
+
+    #[test]
+    fn a_radio_that_blinks_has_not_left() {
+        let (mut t, now) = (Tracker::default(), Instant::now());
+        let d = Device { bluetooth: true, kind: Kind::Speaker, ..device("a", None) };
+        t.update(now, vec![d.clone()]);
+        assert_eq!((t.update(now + s(10), vec![]), t.due()), (vec![], Some(now + s(10) + LOST)));
+        assert_eq!((t.update(now + s(11), vec![d.clone()]), t.due()), (vec![], None));
+        t.update(now + s(20), vec![]);
+        assert_eq!(t.update(now + s(23), vec![]), [Event::Left(d.clone())]);
+        assert_eq!(t.update(now + s(25), vec![d]), []);
+    }
+
+    #[test]
+    fn a_mouse_that_naps_is_not_announced() {
+        let (mut t, now) = (Tracker::default(), Instant::now());
+        let d = Device { bluetooth: true, ..device("a", Some(15)) };
+        t.update(now, vec![]);
+        assert_eq!(t.update(now + s(20), vec![d.clone()]), [Event::Arrived(d.clone())]);
+        for minute in [10, 40, 90] {
+            let at = now + s(minute * 60);
+            assert_eq!([t.update(at, vec![]), t.update(at + s(3), vec![])], [vec![], vec![]]);
+            assert_eq!(t.update(at + s(600), vec![d.clone()]), [], "neither the mouse nor its low battery again");
+        }
+        t.update(now + s(8000), vec![]);
+        t.update(now + s(8003), vec![]);
+        assert_eq!(t.update(now + s(8000 + 7300), vec![d.clone()]), [Event::Arrived(d)]);
+    }
+
+    #[test]
+    fn who_blinks_often_naps_too() {
+        let (mut t, now) = (Tracker::default(), Instant::now());
+        let d = Device { bluetooth: true, kind: Kind::Generic, ..device("a", None) };
+        t.update(now, vec![d.clone()]);
+        for n in 1..=3 {
+            t.update(now + s(n * 10), vec![]);
+            t.update(now + s(n * 10 + 1), vec![d.clone()]);
+        }
+        t.update(now + s(50), vec![]);
+        assert_eq!(t.update(now + s(53), vec![]), []);
+        assert_eq!(t.update(now + s(120), vec![d]), []);
+    }
+
+    #[test]
+    fn waking_up_is_quiet() {
+        let (mut t, now) = (Tracker::default(), Instant::now());
+        t.update(now, vec![device("a", None)]);
+        t.quiet(now + s(18));
+        assert_eq!(t.update(now + s(10), vec![]), []);
+        assert_eq!(t.update(now + s(15), vec![device("a", None), device("b", None)]), []);
+        assert_eq!(t.update(now + s(19), vec![device("c", None)]).len(), 3);
+    }
+
+    #[test]
+    fn a_battery_that_is_known_later_is_told_while_the_card_is_new() {
+        let (mut t, now) = (Tracker::default(), Instant::now());
+        t.update(now, vec![]);
+        t.update(now + s(1), vec![device("a", None)]);
+        assert_eq!(t.update(now + s(3), vec![device("a", Some(80))]), [Event::Updated(device("a", Some(80)))]);
+        assert_eq!(t.update(now + s(60), vec![device("a", Some(79))]), []);
+    }
+
+    #[test]
+    fn a_low_battery_is_told_once_until_it_was_charged() {
+        let (mut t, now) = (Tracker::default(), Instant::now());
+        t.update(now, vec![device("a", Some(50))]);
+        assert_eq!(t.update(now + s(100), vec![device("a", Some(20))]), [Event::LowBattery(device("a", Some(20)))]);
+        assert_eq!(t.update(now + s(200), vec![device("a", Some(15))]), []);
+        assert_eq!(t.update(now + s(300), vec![device("a", Some(25))]), []);
+        assert_eq!(t.update(now + s(400), vec![device("a", Some(90))]), []);
+        assert_eq!(t.update(now + s(500), vec![device("a", Some(10))]).len(), 1);
+        // One that arrives low has said so on its card.
+        assert_eq!(t.update(now + s(600), vec![device("a", Some(10)), device("b", Some(5))]), [Event::Arrived(device("b", Some(5)))]);
+        assert_eq!(t.update(now + s(700), vec![device("a", Some(10)), device("b", Some(4))]), []);
+    }
+}

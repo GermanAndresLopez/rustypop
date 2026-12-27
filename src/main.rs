@@ -4,7 +4,9 @@
 mod args;
 mod autostart;
 mod card;
+mod cards;
 mod config;
+mod devices;
 mod instance;
 mod lang;
 mod logging;
@@ -13,7 +15,7 @@ mod paths;
 mod registry;
 mod sound;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -23,7 +25,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    PBT_APMRESUMEAUTOMATIC, WM_APP, WM_CLOSE, WM_DESTROY, WM_POWERBROADCAST, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::w;
 
@@ -36,6 +38,8 @@ use look::{Look, Read};
 
 /// `look.json` may have changed.
 const WM_LOOK_CHANGED: u32 = WM_APP + 2;
+/// The detector has something to show.
+const WM_DEVICES: u32 = WM_APP + 3;
 
 /// What the main thread knows.
 struct App {
@@ -43,6 +47,10 @@ struct App {
     look_path: Option<PathBuf>,
     /// The `--theme` argument, for when there is no `look.json`.
     theme: Option<String>,
+    /// The `--lang` argument.
+    lang: Option<String>,
+    settings: Option<PathBuf>,
+    detector: Option<devices::Detector>,
 }
 
 impl App {
@@ -75,7 +83,7 @@ fn main() -> ExitCode {
     }
     // SAFETY: called before the first window is made. It fails on a Windows without it, which then scales our windows itself.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    if args.demo.is_some() || args.render.is_some() || args.place {
+    if args.demo.is_some() || args.render.is_some() || args.place || args.list_devices {
         return tools(&args);
     }
     let _lock = match instance::lock() {
@@ -93,15 +101,16 @@ fn main() -> ExitCode {
     };
     log::info!("RustyPop {} starts (language: {})", env!("CARGO_PKG_VERSION"), args.lang.as_deref().unwrap_or("not given"));
 
-    if let Some(path) = data.map(|d| d.join("settings.json")) {
-        let loaded = config::load(&path);
-        if loaded.first_run && let Err(e) = loaded.settings.save(&path) {
+    let settings = data.map(|d| d.join("settings.json"));
+    if let Some(path) = &settings {
+        let loaded = config::load(path);
+        if loaded.first_run && let Err(e) = loaded.settings.save(path) {
             log::warn!("settings cannot be saved: {e}");
         }
     }
 
     let look_path = look::path(std::env::var_os("RUSTYFILES_LOOK").map(PathBuf::from), std::env::current_exe().ok().as_deref());
-    let mut app = App { look: Look::of_windows(args.theme.as_deref()), look_path: look_path.clone(), theme: args.theme };
+    let mut app = App { look: Look::of_windows(args.theme.as_deref()), look_path: look_path.clone(), theme: args.theme, lang: args.lang, settings, detector: None };
     app.refresh_look();
     APP.set(Some(app));
 
@@ -132,6 +141,10 @@ fn tools(args: &args::Args) -> ExitCode {
 }
 
 fn try_tools(args: &args::Args) -> Result<(), String> {
+    if args.list_devices {
+        print!("{}", devices::list());
+        return Ok(());
+    }
     fn choice<T: serde::de::DeserializeOwned>(name: &str, value: &Option<String>, or: T) -> Result<T, String> {
         let Some(v) = value else { return Ok(or) };
         serde_json::from_value(v.as_str().into()).map_err(|_| format!("{name}: \"{v}\" is not known"))
@@ -163,7 +176,7 @@ fn try_tools(args: &args::Args) -> Result<(), String> {
     let content = if args.place { Content { title: texts.place_title.into(), state: texts.place_hint.into(), level: None } } else { example(kind, texts, args.leaving) };
     if args.render.is_none() {
         let playing = (settings.sound && !args.place).then(|| sound::play(sound, kind, args.leaving, settings.volume)).flatten();
-        let showing = Showing { kind, model_style, content: &content, settings: &settings, look: &look, placing: args.place };
+        let showing = Showing { kind, model_style, content: &content, update: &|| None, settings: &settings, look: &look, placing: args.place };
         let ending = card::window::show(&showing).map_err(|e| format!("the card cannot be shown: {e}"))?;
         if let (Ending::Placed(at), Some(file)) = (ending, &file) {
             // Read again: they may have been changed while the card was on the screen.
@@ -239,6 +252,16 @@ fn run(look_path: Option<PathBuf>) -> windows::core::Result<()> {
             let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_LOOK_CHANGED, WPARAM(0), LPARAM(0)) };
         });
     }
+    let window = hwnd.0 as isize;
+    let detector = devices::start(move |events| {
+        cards::add(events);
+        // SAFETY: posting to a window that is gone fails and does nothing.
+        let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_DEVICES, WPARAM(0), LPARAM(0)) };
+    });
+    match detector {
+        Ok(d) => with_app(|a| a.detector = Some(d)),
+        Err(e) => log::error!("devices cannot be watched: {e}"),
+    }
     let mut msg = MSG::default();
     // SAFETY: `msg` outlives the calls. GetMessageW gives 0 at WM_QUIT and -1 on an error.
     unsafe {
@@ -261,10 +284,37 @@ fn with_app(f: impl FnOnce(&mut App)) {
     });
 }
 
+/// A card has its own message loop, in which this can be called again: the first call then shows what is new.
+fn show_cards() {
+    thread_local! {
+        static SHOWING: Cell<bool> = const { Cell::new(false) };
+    }
+    if SHOWING.replace(true) {
+        return;
+    }
+    // The app is not held while a card is on the screen: the look may change meanwhile.
+    let mut file = None;
+    with_app(|a| file.clone_from(&a.settings));
+    let look = || {
+        let mut now = None;
+        with_app(|a| now = Some((a.look.clone(), Lang::choose(a.look.language.as_deref(), a.lang.as_deref()).texts())));
+        now.unwrap_or_else(|| (Look::of_windows(None), Lang::choose(None, None).texts()))
+    };
+    cards::show_waiting(file.as_deref(), &look);
+    SHOWING.set(false);
+}
+
 extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         instance::WM_OPEN_SETTINGS => log::info!("asked to open the settings"),
         WM_LOOK_CHANGED | WM_SETTINGCHANGE => with_app(App::refresh_look),
+        WM_DEVICES => show_cards(),
+        WM_POWERBROADCAST => {
+            if wp.0 as u32 == PBT_APMRESUMEAUTOMATIC {
+                with_app(|a| a.detector.iter().for_each(devices::Detector::resumed));
+            }
+            return LRESULT(1);
+        }
         // SAFETY: our own window, on its own thread.
         WM_CLOSE => drop(unsafe { DestroyWindow(hwnd) }),
         // SAFETY: ends this thread's message loop.

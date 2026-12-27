@@ -18,6 +18,7 @@ use windows::core::{HSTRING, Result};
 use windows_numerics::Vector2;
 
 use super::gpu::{Gpu, bitmap, given, text_format};
+use super::anim::unit;
 use super::models::Kind;
 use super::scene::{Scene, Shot};
 use super::{Area, Content, Layout, MARGIN, Skin};
@@ -64,6 +65,18 @@ pub struct Card<'a> {
 }
 
 type Line = (HSTRING, IDWriteTextFormat);
+/// The figure, how full the bar is, and whether that is bad.
+type LevelLine = Option<(Line, f32, bool)>;
+
+/// What the card says, ready to be drawn.
+fn lines(gpu: &Gpu, content: &Content, l: &Layout, font: &str) -> Result<(Line, Line, LevelLine)> {
+    let line = |text: &str, weight, size| Ok::<Line, windows::core::Error>((HSTRING::from(text), text_format(gpu, font, weight, size, l.centered)?));
+    let level = match &content.level {
+        Some(v) => Some((line(&v.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, l.level_font)?, v.filled.clamp(0.0, 1.0), v.low)),
+        None => None,
+    };
+    Ok((line(&content.title, DWRITE_FONT_WEIGHT_SEMI_BOLD, l.title_font)?, line(&content.state, DWRITE_FONT_WEIGHT_MEDIUM, l.state_font)?, level))
+}
 
 pub struct Painter {
     scene: Scene,
@@ -84,7 +97,7 @@ pub struct Painter {
     scale: f32,
     title: Line,
     state: Line,
-    level: Option<(Line, f32, bool)>,
+    level: LevelLine,
     brush: ID2D1SolidColorBrush,
 }
 
@@ -103,7 +116,6 @@ impl Painter {
         let view = [px(l.model[2]) as u32, px(l.model[3]) as u32];
         let pixel = if card.model_style == ModelStyle::Retro { view[1].div_ceil(RETRO_LINES) } else { 1 };
         let scene = Scene::new(gpu, card.kind, card.model_style, card.skin.ink, view.map(|v| v / pixel))?;
-        let format = |weight, size| text_format(gpu, card.font, weight, size, l.centered);
         let size = card.window_size();
         let desc = D3D11_TEXTURE2D_DESC {
             Width: size[0],
@@ -128,7 +140,7 @@ impl Painter {
             gpu.d2d.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?
         };
         let place = [rect[0] + px(l.model[0]), rect[1] + px(l.model[1]), (view[0] / pixel * pixel) as f32, (view[1] / pixel * pixel) as f32];
-        let line = |text: &str, weight, size| Ok::<Line, windows::core::Error>((HSTRING::from(text), format(weight, size)?));
+        let (title, state, level) = lines(gpu, card.content, &l, card.font)?;
         let painter = Painter {
             over: gpu.blend(true)?,
             scene,
@@ -145,26 +157,30 @@ impl Painter {
             layout: l,
             skin: card.skin,
             scale: card.scale,
-            title: line(&card.content.title, DWRITE_FONT_WEIGHT_SEMI_BOLD, l.title_font)?,
-            state: line(&card.content.state, DWRITE_FONT_WEIGHT_MEDIUM, l.state_font)?,
-            level: match &card.content.level {
-                Some(v) => Some((line(&v.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, l.level_font)?, v.filled.clamp(0.0, 1.0), v.low)),
-                None => None,
-            },
+            title,
+            state,
+            level,
             brush,
         };
-        painter.prepare(gpu, 0.0)?;
+        painter.prepare(gpu, 0.0, 1.0)?;
         Ok(painter)
     }
 
     /// The glass behind the card cannot be had: from now on the card has its own background.
     pub fn without_glass(&mut self, gpu: &Gpu) -> Result<()> {
         self.skin = self.skin.without_glass();
-        self.prepare(gpu, 0.0)
+        self.prepare(gpu, 0.0, 1.0)
     }
 
-    /// Draws all that stays the same from frame to frame. `close`: how much of the close button is seen.
-    pub fn prepare(&self, gpu: &Gpu, close: f32) -> Result<()> {
+    /// Other words on a card of the same size.
+    pub fn say(&mut self, gpu: &Gpu, content: &Content, layout: Layout, font: &str) -> Result<()> {
+        (self.title, self.state, self.level) = lines(gpu, content, &layout, font)?;
+        self.layout = layout;
+        Ok(())
+    }
+
+    /// Draws all that stays the same from frame to frame. `close`: how much of the close button is seen; `grown`: how much of the level.
+    pub fn prepare(&self, gpu: &Gpu, close: f32, grown: f32) -> Result<()> {
         let s = &self.skin;
         let body = Body { rect: self.rect, fill: straight(s.fill), edge: straight(s.edge), radius: self.layout.radius * self.scale, scale: self.scale, shadows: s.shadows };
         gpu.update(&self.body, &body);
@@ -193,14 +209,14 @@ impl Painter {
             let done = if s.body {
                 d.SetTarget(&target);
                 d.BeginDraw();
-                self.words(gpu, close);
+                self.words(gpu, close, grown);
                 d.EndDraw(None, None)
             } else {
                 // Without a background the text brings its own soft shadow, to be read on any wallpaper.
                 let words = d.CreateCommandList()?;
                 d.SetTarget(&words);
                 d.BeginDraw();
-                self.words(gpu, close);
+                self.words(gpu, close, grown);
                 d.EndDraw(None, None)?;
                 words.Close()?;
                 let shadow = d.CreateEffect(&CLSID_D2D1Shadow)?;
@@ -224,7 +240,7 @@ impl Painter {
     ///
     /// # Safety
     /// Between `BeginDraw` and `EndDraw` of the Direct2D context.
-    unsafe fn words(&self, gpu: &Gpu, close: f32) {
+    unsafe fn words(&self, gpu: &Gpu, close: f32, grown: f32) {
         let (d, l, s) = (&gpu.d2d, &self.layout, &self.skin);
         let origin = [self.rect[0] / self.scale, self.rect[1] / self.scale];
         let rect = |a: Area| D2D_RECT_F { left: origin[0] + a[0], top: origin[1] + a[1], right: origin[0] + a[0] + a[2], bottom: origin[1] + a[1] + a[3] };
@@ -240,17 +256,17 @@ impl Painter {
             ink(s.text, if s.body { 0.72 } else { 0.92 });
             text(&self.state, l.state);
             if let Some((words, filled, low)) = &self.level {
-                ink(s.text, 1.0);
+                ink(s.text, unit(grown));
                 text(words, l.level);
                 let bar = |width: f32| {
                     let r = l.bar[3] / 2.0;
                     D2D1_ROUNDED_RECT { rect: rect([l.bar[0], l.bar[1], width, l.bar[3]]), radiusX: r, radiusY: r }
                 };
-                ink(s.text, if s.body { 0.16 } else { 0.4 });
+                ink(s.text, if s.body { 0.16 } else { 0.4 } * unit(grown));
                 d.FillRoundedRectangle(&bar(l.bar[2]), &self.brush);
-                if *filled > 0.0 {
+                if *filled * grown > 0.0 {
                     ink(if *low { s.danger } else { s.level }, 1.0);
-                    d.FillRoundedRectangle(&bar((l.bar[2] * filled).max(l.bar[3])), &self.brush);
+                    d.FillRoundedRectangle(&bar((l.bar[2] * filled * grown).max(l.bar[3])), &self.brush);
                 }
             }
             if close > 0.0 {

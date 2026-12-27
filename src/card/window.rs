@@ -59,6 +59,8 @@ pub enum Ending {
     Gone,
     /// The user clicked on it.
     Clicked,
+    /// The program shall end.
+    Quit,
     /// The user put it at this place (as `Settings::own_position`).
     Placed([u32; 2]),
 }
@@ -68,6 +70,8 @@ pub struct Showing<'a> {
     pub kind: Kind,
     pub model_style: ModelStyle,
     pub content: &'a Content,
+    /// Something new to say, if there is.
+    pub update: &'a dyn Fn() -> Option<Content>,
     pub settings: &'a Settings,
     pub look: &'a Look,
     /// Dragging moves the card, to choose its place.
@@ -138,6 +142,9 @@ struct CardWindow {
     /// The close button, 0 to 1, and how much of it is drawn.
     close: Spring,
     close_drawn: f32,
+    /// The level's bar, 0 to 1: it grows when the level becomes known later.
+    grown: Spring,
+    grown_drawn: f32,
     turn: Spring,
     push: Spring,
     clock: f32,
@@ -232,14 +239,14 @@ fn make_window(r: Rect) -> Result<Window> {
 }
 
 impl CardWindow {
-    fn new(s: &Showing) -> Result<CardWindow> {
+    fn new(s: &Showing, content: &Content) -> Result<CardWindow> {
         let (settings, look) = (s.settings, s.look);
         let monitor = monitor(settings.monitor)?;
         let scale = monitor.scale * settings.card_scale as f32 / 100.0;
-        let layout = Layout::new(settings.card_size, s.content.level.is_some(), look.text_percent as f32 / 100.0);
+        let layout = Layout::new(settings.card_size, content.level.is_some(), look.text_percent as f32 / 100.0);
         let card = place::card(monitor.work, layout.size, scale, settings.position, settings.own_position);
         let skin = Skin::new(settings.card_style, look);
-        let shown = Card { kind: s.kind, model_style: s.model_style, content: s.content, layout, skin, font: &look.font, scale };
+        let shown = Card { kind: s.kind, model_style: s.model_style, content, layout, skin, font: &look.font, scale };
         let size = shown.window_size();
         let px = |v: f32| (v * scale).round() as i32;
         let window = make_window(Rect { x: card.x - px(MARGIN[0]), y: card.y - px(MARGIN[1]), w: size[0] as i32, h: size[1] as i32 })?;
@@ -308,6 +315,8 @@ impl CardWindow {
             here,
             close: Spring::new(0.0, 0.2),
             close_drawn: 0.0,
+            grown: Spring::new(1.0, 0.6),
+            grown_drawn: 1.0,
             turn: Spring { damping: 0.75, ..Spring::new(0.0, 0.8) },
             push: Spring { damping: 0.86, ..Spring::new(0.0, 0.4) },
             clock: 0.0,
@@ -340,6 +349,22 @@ impl CardWindow {
     /// Goes on where a card was whose graphics device got lost.
     fn go_on_from(&mut self, clock: f32, here: Spring, leave_at: Option<Instant>) {
         (self.clock, self.here, self.leave_at) = (clock, here, leave_at);
+    }
+
+    /// Says something else. False: that needs a card of another size.
+    fn say(&mut self, s: &Showing, content: &Content, had_level: bool) -> Result<bool> {
+        let layout = Layout::new(s.settings.card_size, content.level.is_some(), s.look.text_percent as f32 / 100.0);
+        if layout.size != self.layout.size {
+            return Ok(false);
+        }
+        self.painter.say(&self.gpu, content, layout, &s.look.font)?;
+        self.layout = layout;
+        // Drawn with the next frame, whatever is on the card now.
+        self.grown_drawn = -1.0;
+        if content.level.is_some() && !had_level && !self.still {
+            self.grown.value = 0.0;
+        }
+        Ok(true)
     }
 
     fn leave(&mut self) {
@@ -481,6 +506,7 @@ impl CardWindow {
         self.here.step(dt);
         self.close.step(dt);
         self.push.step(dt);
+        self.grown.step(dt);
         if self.drag.as_ref().is_none_or(|d| d.what != Dragging::Turn) {
             self.turn.step(dt);
         }
@@ -497,12 +523,13 @@ impl CardWindow {
             self.close_drawn = 0.0;
         }
         let close = if self.close.at_rest() { self.close.target } else { unit(self.close.value) };
-        if close != self.close_drawn {
-            self.painter.prepare(&self.gpu, close)?;
-            self.close_drawn = close;
+        let grown = if self.grown.at_rest() { 1.0 } else { unit(self.grown.value) };
+        if (close, grown) != (self.close_drawn, self.grown_drawn) {
+            self.painter.prepare(&self.gpu, close, grown)?;
+            (self.close_drawn, self.grown_drawn) = (close, grown);
         }
         self.draw(self.interval)?;
-        let settled = [&self.here, &self.close, &self.turn].iter().all(|s| s.at_rest()) && (self.push.value - self.push.target).abs() < 0.3;
+        let settled = [&self.here, &self.close, &self.turn, &self.grown].iter().all(|s| s.at_rest()) && (self.push.value - self.push.target).abs() < 0.3;
         let moving = !settled || (!self.still && self.clock < 11.0);
         Ok(if moving { Next::Draw } else { Next::Sleep(self.leave_at.filter(|_| !held)) })
     }
@@ -538,7 +565,8 @@ impl CardWindow {
 
 /// Shows one card from its beginning to its end.
 pub fn show(s: &Showing) -> Result<Ending> {
-    let mut card = CardWindow::new(s)?;
+    let mut content = s.content.clone();
+    let mut card = CardWindow::new(s, &content)?;
     let (mut frames, mut lost, begun) = (0u32, 0, Instant::now());
     let mut msg = MSG::default();
     loop {
@@ -548,10 +576,22 @@ pub fn show(s: &Showing) -> Result<Ending> {
                 if msg.message == WM_QUIT {
                     // For the loop that called us.
                     PostQuitMessage(msg.wParam.0 as i32);
-                    return Ok(Ending::Gone);
+                    return Ok(Ending::Quit);
                 }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
+            }
+        }
+        if let Some(new) = (s.update)().filter(|new| *new != content) {
+            let had_level = content.level.is_some();
+            content = new;
+            if !card.say(s, &content, had_level)? {
+                let (clock, here, leave_at) = (card.clock, card.here, card.leave_at);
+                // The new one stands in its place before the old one goes.
+                let mut new = CardWindow::new(s, &content)?;
+                new.go_on_from(clock, here, leave_at);
+                new.step()?;
+                card = new;
             }
         }
         match card.step() {
@@ -570,7 +610,7 @@ pub fn show(s: &Showing) -> Result<Ending> {
                 lost += 1;
                 let (clock, here, leave_at) = (card.clock, card.here, card.leave_at);
                 drop(card);
-                card = CardWindow::new(s)?;
+                card = CardWindow::new(s, &content)?;
                 card.go_on_from(clock, here, leave_at);
             }
             Err(e) => return Err(e),
