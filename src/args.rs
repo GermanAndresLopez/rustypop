@@ -1,0 +1,61 @@
+//! The command line. rustyfiles may pass arguments we do not know yet, so anything unknown is ignored.
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Args {
+    /// `--theme`: `system`, `light`, `dark` or `black`. Only used when there is no `look.json`.
+    pub theme: Option<String>,
+    /// `--lang`: `system` or a language code.
+    pub lang: Option<String>,
+    /// `--uninstall`: undo everything outside our own folder and exit.
+    pub uninstall: bool,
+    /// `--startup`: Windows started us at sign-in, so no window is opened.
+    pub startup: bool,
+}
+
+pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
+    let mut out = Args::default();
+    let mut it = args.into_iter().peekable();
+    while let Some(arg) = it.next() {
+        // A value never starts with "--": `--theme --settings` is a theme without a value.
+        let mut value = || it.next_if(|v| !v.starts_with("--"));
+        match arg.as_str() {
+            "--theme" => out.theme = value(),
+            "--lang" => out.lang = value(),
+            "--uninstall" => out.uninstall = true,
+            "--startup" => out.startup = true,
+            // `--settings` is what a plain start does too: both open the settings.
+            _ => {}
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn of(s: &str) -> Args {
+        parse(s.split_whitespace().map(str::to_string))
+    }
+
+    #[test]
+    fn what_rustyfiles_passes_is_read() {
+        let a = of("--theme dark --lang es");
+        assert_eq!((a.theme.as_deref(), a.lang.as_deref()), (Some("dark"), Some("es")));
+        assert!(!a.uninstall && !a.startup);
+        assert!(of("--uninstall").uninstall && of("--startup").startup);
+    }
+
+    #[test]
+    fn unknown_arguments_are_ignored() {
+        assert_eq!(of("--later 7 stray --settings /x -y"), Args::default());
+        assert_eq!(of("--later --theme light").theme.as_deref(), Some("light"));
+    }
+
+    #[test]
+    fn a_missing_value_does_not_swallow_the_next_argument() {
+        let a = of("--theme --uninstall");
+        assert_eq!((a.theme, a.uninstall), (None, true));
+        assert_eq!(of("--lang").lang, None);
+    }
+}
