@@ -8,7 +8,9 @@ use crate::card::models::Kind;
 
 /// Who comes back sooner than this was never really away.
 const BRIEF: Duration = Duration::from_secs(10);
-/// Wireless mice, keyboards and pens switch their radio off to save power, and so may others: coming back from such a nap is no news.
+/// A radio may take this long to come back when the program starts; who was on its way then is no news either.
+const RADIOS: Duration = Duration::from_secs(20);
+/// Wireless mice, keyboards and pens, and small things nobody knows the kind of, switch their radio off to save power, and so may others: coming back from such a nap is no news.
 const NAP: Duration = Duration::from_secs(2 * 60 * 60);
 /// Who has come back this often after a brief absence is taken for one that naps, whatever it is.
 const BLINKS: u32 = 3;
@@ -40,7 +42,7 @@ struct Known {
 
 impl Known {
     fn naps(&self) -> bool {
-        self.device.bluetooth && (matches!(self.device.kind, Kind::Mouse | Kind::Keyboard | Kind::Pen) || self.blinks >= BLINKS)
+        self.device.bluetooth && (matches!(self.device.kind, Kind::Mouse | Kind::Keyboard | Kind::Pen | Kind::Generic) || self.blinks >= BLINKS)
     }
 }
 
@@ -58,7 +60,7 @@ pub struct Tracker {
     gone: HashMap<String, Gone>,
     /// Until then everything that comes counts as having been there.
     quiet_until: Option<Instant>,
-    begun: bool,
+    begun: Option<Instant>,
 }
 
 impl Tracker {
@@ -74,8 +76,8 @@ impl Tracker {
 
     /// All that is connected now. The first time nothing is told.
     pub fn update(&mut self, now: Instant, connected: Vec<Device>) -> Vec<Event> {
-        let silent = !self.begun || self.quiet_until.is_some_and(|t| now < t);
-        self.begun = true;
+        let silent = self.begun.is_none() || self.quiet_until.is_some_and(|t| now < t);
+        let begun = *self.begun.get_or_insert(now);
         self.gone.retain(|_, g| now < g.until);
         let mut events = vec![];
 
@@ -96,6 +98,7 @@ impl Tracker {
             }
         }
         for device in connected {
+            let silent = silent || device.bluetooth && now - begun < RADIOS;
             let low = device.battery.is_some_and(|b| b <= LOW);
             match self.here.get_mut(&device.key) {
                 None => {
@@ -178,7 +181,7 @@ mod tests {
         let (mut t, now) = (Tracker::default(), Instant::now());
         let d = Device { bluetooth: true, ..device("a", Some(15)) };
         t.update(now, vec![]);
-        assert_eq!(t.update(now + s(20), vec![d.clone()]), [Event::Arrived(d.clone())]);
+        assert_eq!(t.update(now + s(21), vec![d.clone()]), [Event::Arrived(d.clone())]);
         for minute in [10, 40, 90] {
             let at = now + s(minute * 60);
             assert_eq!([t.update(at, vec![]), t.update(at + s(3), vec![])], [vec![], vec![]]);
@@ -190,9 +193,18 @@ mod tests {
     }
 
     #[test]
+    fn a_radio_that_is_late_at_the_start_is_no_news() {
+        let (mut t, now) = (Tracker::default(), Instant::now());
+        t.update(now, vec![]);
+        let d = Device { bluetooth: true, kind: Kind::Speaker, ..device("a", None) };
+        assert_eq!(t.update(now + s(8), vec![d.clone()]), []);
+        assert_eq!(t.update(now + s(9), vec![d, device("usb", None)]).len(), 1);
+    }
+
+    #[test]
     fn who_blinks_often_naps_too() {
         let (mut t, now) = (Tracker::default(), Instant::now());
-        let d = Device { bluetooth: true, kind: Kind::Generic, ..device("a", None) };
+        let d = Device { bluetooth: true, kind: Kind::Speaker, ..device("a", None) };
         t.update(now, vec![d.clone()]);
         for n in 1..=3 {
             t.update(now + s(n * 10), vec![]);

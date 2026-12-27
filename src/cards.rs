@@ -6,8 +6,14 @@ use std::sync::Mutex;
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
-use windows::Win32::UI::Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, SHQueryUserNotificationState, ShellExecuteW};
-use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, SW_SHOWNORMAL, WS_CAPTION};
+use windows::Win32::UI::Shell::{
+    QUERY_USER_NOTIFICATION_STATE, QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN,
+    SHQueryUserNotificationState, ShellExecuteW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, SW_SHOWNORMAL, WINDOW_STYLE, WS_CAPTION, WS_MAXIMIZE,
+    WS_POPUP, WS_THICKFRAME,
+};
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::card::models::Kind;
@@ -160,10 +166,22 @@ fn open(d: &Device) {
 fn busy() -> bool {
     // SAFETY: only questions about the session and the window in front.
     unsafe {
-        let state = SHQueryUserNotificationState();
-        // "An app is running" is a store app that need not cover anything: the shape of its window decides.
-        state.is_ok_and(|s| s != QUNS_ACCEPTS_NOTIFICATIONS && s != QUNS_APP) || covers_screen(GetForegroundWindow())
+        SHQueryUserNotificationState().is_ok_and(is_taken) || covers_screen(GetForegroundWindow())
     }
+}
+
+/// Only the answers that clearly say so: Windows 10 also gives a 0 that is documented nowhere while nothing is going on, and "an app is
+/// running" is a store app that need not cover anything.
+fn is_taken(state: QUERY_USER_NOTIFICATION_STATE) -> bool {
+    [QUNS_NOT_PRESENT, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME].contains(&state)
+}
+
+/// An ordinary window, by its style. A maximised one covers the whole screen too when the taskbar hides itself, and may paint its own
+/// title; some games keep the bits of a title without having one.
+fn is_ordinary(style: u32) -> bool {
+    let has = |bits: WINDOW_STYLE| style & bits.0 == bits.0;
+    let borderless = has(WS_POPUP) && !has(WS_THICKFRAME);
+    has(WS_MAXIMIZE | WS_THICKFRAME) || has(WS_CAPTION) && !borderless
 }
 
 /// Whether a window without a title covers its whole monitor and is not the desktop.
@@ -178,7 +196,7 @@ fn covers_screen(hwnd: HWND) -> bool {
         let len = GetClassNameW(hwnd, &mut class) as usize;
         let class = String::from_utf16_lossy(&class[..len.min(64)]);
         if ["Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"].contains(&class.as_str())
-            || GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0
+            || is_ordinary(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32)
             || GetWindowRect(hwnd, &mut r).is_err()
             || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool()
         {
@@ -211,6 +229,14 @@ mod tests {
         q.push_front(Event::LowBattery(device("e")));
         assert_eq!(next(&mut q, &s).len(), 4);
         assert_eq!(next(&mut q, &s), [Event::LowBattery(device("e"))]);
+    }
+
+    #[test]
+    fn only_a_taken_screen_holds_cards_back() {
+        // 0 is what this Windows 10 says with a terminal in front; 5 and 7 are "all is well" and "an app".
+        assert_eq!([0, 1, 2, 3, 4, 5, 6, 7].map(|s| is_taken(QUERY_USER_NOTIFICATION_STATE(s))), [false, true, true, true, true, false, true, false]);
+        assert!(is_ordinary(0x15CF_0000), "a maximised terminal");
+        assert!(is_ordinary((WS_MAXIMIZE | WS_THICKFRAME | WS_POPUP).0) && !is_ordinary(WS_POPUP.0) && !is_ordinary((WS_POPUP | WS_CAPTION).0));
     }
 
     #[test]
