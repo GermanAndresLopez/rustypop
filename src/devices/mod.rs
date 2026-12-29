@@ -28,6 +28,8 @@ const AT_MOST: Duration = Duration::from_millis(2500);
 /// The same for what is plugged in when the user wants to be told as Windows says it: without it a keyboard would still be an unknown thing.
 const SOON: Duration = Duration::from_millis(250);
 const SOON_AT_MOST: Duration = Duration::from_secs(1);
+/// So long a thing that is not known yet may take to show its parts, before it is told of as it is.
+const BARE: Duration = Duration::from_secs(2);
 /// When a device that has just arrived is asked again for a battery it did not have yet.
 const ASK_AGAIN: [Duration; 3] = [Duration::from_millis(1500), Duration::from_secs(4), Duration::from_secs(9)];
 /// How often batteries are looked at while a device that reports one is connected.
@@ -126,10 +128,11 @@ fn wireless(reports: &BTreeMap<String, Report>, batteries: &HashMap<u128, u8>) -
         .collect()
 }
 
-fn wired() -> Vec<Device> {
+/// What is plugged in, and whether nothing is known of it yet.
+fn wired() -> Vec<(bool, Device)> {
     let of = |p: pnp::Plugged| {
         let (kind, why) = classify(&p.facts, None);
-        Device { key: fingerprint(&format!("{:032x}", p.container)), name: p.facts.name, kind, why, bluetooth: false, battery: None, volume: p.volume }
+        (p.bare, Device { key: fingerprint(&format!("{:032x}", p.container)), name: p.facts.name, kind, why, bluetooth: false, battery: None, volume: p.volume })
     };
     pnp::plugged().into_iter().map(of).collect()
 }
@@ -167,7 +170,9 @@ fn work(to: Sender<Message>, from: Receiver<Message>, tell: impl Fn(Vec<Event>))
     }
     let _watcher = bluetooth::watch(&to).inspect_err(|e| log::warn!("Windows does not tell about Bluetooth devices: {e}"));
     let mut tracker = tracker::Tracker::default();
-    let (mut reports, mut plugged, mut batteries) = (BTreeMap::<String, Report>::new(), wired(), HashMap::new());
+    let (mut reports, mut plugged, mut batteries) = (BTreeMap::<String, Report>::new(), wired().into_iter().map(|d| d.1).collect::<Vec<_>>(), HashMap::new());
+    // Since when something is there of which nothing is known.
+    let mut bare: HashMap<String, Instant> = HashMap::new();
     let mut first = Instant::now();
     tracker.quiet(first + STARTING);
     let mut due = Some(first + SETTLE);
@@ -230,7 +235,19 @@ fn work(to: Sender<Message>, from: Receiver<Message>, tell: impl Fn(Vec<Event>))
         look_again.retain(|t| *t > now);
         if stale.is_some_and(|t| t <= now) {
             stale = None;
-            plugged = wired();
+            let mut found = wired();
+            bare.retain(|key, _| found.iter().any(|(b, d)| *b && d.key == *key));
+            found.retain(|(b, d)| {
+                if !*b || plugged.iter().any(|p| p.key == d.key) {
+                    return true;
+                }
+                let told = *bare.entry(d.key.clone()).or_insert(now) + BARE;
+                if told > now {
+                    stale = Some(stale.map_or(told, |t: Instant| t.min(told)));
+                }
+                told <= now
+            });
+            plugged = found.into_iter().map(|d| d.1).collect();
         }
         let here = |batteries: &HashMap<u128, u8>| -> Vec<Device> {
             let radio = wireless(&reports, batteries).into_iter().filter(|d| d.0).map(|d| d.1);
@@ -308,7 +325,7 @@ pub fn list() -> String {
         let volume = d.volume.as_ref().map_or(String::new(), |v| format!(", volume {} \"{}\" {} of {} bytes free", v.root, v.label, v.free, v.size));
         out += &format!("{}  {:<10} {state:<12} {:?}  battery {battery}{volume}  name {:?}\n", d.key, d.kind.id(), d.why, d.name.as_deref().unwrap_or("-"));
     };
-    for d in wired() {
+    for (_, d) in wired() {
         line("plugged in", &d);
     }
     let (to, from) = channel();

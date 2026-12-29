@@ -19,6 +19,9 @@ pub struct Facts {
     /// One of its parts is a game controller, or a pen.
     pub gamepad: bool,
     pub pen: bool,
+    /// It is a screen, or it prints.
+    pub monitor: bool,
+    pub printer: bool,
     /// It offers what only phones and tablets with Android do.
     pub phone: bool,
     /// A disk that Windows does not call removable, or a fast one.
@@ -76,7 +79,9 @@ fn by_class((major, minor): (u32, u32), f: &Facts) -> Option<Kind> {
             (_, 2) => Some(Kind::Mouse),
             _ => None,
         },
+        6 if minor & 32 != 0 => Some(Kind::Printer),
         6 if minor & 8 != 0 => Some(Kind::Webcam),
+        6 if minor & 4 != 0 => Some(Kind::Monitor),
         7 if minor == 1 => Some(Kind::Watch),
         _ => None,
     }
@@ -112,12 +117,21 @@ fn by_category(category: &str, f: &Facts) -> Option<Kind> {
         "Input.Pen" => Kind::Pen,
         "Imaging.Webcam" | "Imaging.Camera" => Kind::Webcam,
         "Wearable.Watch" => Kind::Watch,
+        "PrintFax.Printer" | "PrintFax.Printer.Laser" | "PrintFax.Printer.Inkjet" | "PrintFax.Printer.Photo" => Kind::Printer,
+        "Display.Monitor" | "Display.Television" => Kind::Monitor,
         _ => return None,
     })
 }
 
 fn by_interfaces(f: &Facts) -> Option<Kind> {
     let has = |c: &str| f.classes.iter().any(|x| x.eq_ignore_ascii_case(c));
+    // They may bring a scanner, a card slot, speakers or a network of their own.
+    if f.printer {
+        return Some(Kind::Printer);
+    }
+    if f.monitor {
+        return Some(Kind::Monitor);
+    }
     if has("DiskDrive") {
         return Some(if f.fixed_disk { Kind::Ssd } else { Kind::Usb });
     }

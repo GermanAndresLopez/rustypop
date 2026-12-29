@@ -14,7 +14,7 @@
 
 </div>
 
-Conecta tus auriculares, un mando, una memoria USB o un ratón y RustyPop te avisa: una notificación con su nombre, la batería o el
+Conecta tus auriculares, un mando, una memoria USB, un monitor o una impresora y RustyPop te avisa: una notificación con su nombre, la batería o el
 espacio libre si el dispositivo lo informa, y un modelo animado de ese tipo de dispositivo. A los pocos segundos desaparece, junto con todo lo que necesitaba.
 
 También te avisa cuando queda poca batería y, si quieres, cuando un dispositivo se desconecta.
@@ -47,25 +47,25 @@ Elige uno para todos los dispositivos, para un tipo de dispositivo o solo para u
 
 ### Premium: materiales reales
 
-<img src="assets/es/devices-premium.png" alt="Los 15 dispositivos en el estilo Premium">
+<img src="assets/es/devices-premium.png" alt="Los 17 dispositivos en el estilo Premium">
 
 <details><summary>Sus ajustes</summary><br><img src="assets/es/settings-premium.png" alt="Los ajustes con Premium elegido"></details>
 
 ### Retro: como una consola antigua
 
-<img src="assets/es/devices-retro.png" alt="Los 15 dispositivos en el estilo Retro">
+<img src="assets/es/devices-retro.png" alt="Los 17 dispositivos en el estilo Retro">
 
 <details><summary>Sus ajustes</summary><br><img src="assets/es/settings-retro.png" alt="Los ajustes con Retro elegido"></details>
 
 ### Arcilla: suave y mate
 
-<img src="assets/es/devices-clay.png" alt="Los 15 dispositivos en el estilo Arcilla">
+<img src="assets/es/devices-clay.png" alt="Los 17 dispositivos en el estilo Arcilla">
 
 <details><summary>Sus ajustes</summary><br><img src="assets/es/settings-clay.png" alt="Los ajustes con Arcilla elegido"></details>
 
 ### Holograma: líneas de luz
 
-<img src="assets/es/devices-hologram.png" alt="Los 15 dispositivos en el estilo Holograma">
+<img src="assets/es/devices-hologram.png" alt="Los 17 dispositivos en el estilo Holograma">
 
 <details><summary>Sus ajustes</summary><br><img src="assets/es/settings-hologram.png" alt="Los ajustes con Holograma elegido"></details>
 
@@ -112,6 +112,7 @@ que los borres.
   leer y guardar en los ajustes, en *Registro*: ayuda cuando algo falla.
 - Sin permisos de administrador, sin controladores y sin servicios. Solo lee lo que los dispositivos informan a Windows y nunca escribe en ellos.
 - La batería aparece solo si el dispositivo le dice a Windows cuánta queda; RustyPop nunca la adivina. Muchos dispositivos con receptor inalámbrico no lo dicen.
+- Las impresoras y los adaptadores de red se avisan si se conectan por cable. Las impresoras de red, los concentradores USB y lo que va dentro del PC, no.
 - Si Windows no dice qué tipo de dispositivo es, sale un modelo genérico y puedes elegir el correcto.
 - No sale ninguna notificación mientras haya un programa a pantalla completa, una presentación o las horas de silencio de Windows, ni tampoco después.
 - Los ratones y teclados que se apagan para ahorrar energía no te avisan cada vez que despiertan, salvo que lo pidas en General.

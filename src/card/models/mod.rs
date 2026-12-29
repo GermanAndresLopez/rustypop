@@ -5,10 +5,12 @@ mod generic;
 mod headset;
 mod keyboard;
 mod microphone;
+mod monitor;
 mod mouse;
 mod gamepad;
 mod pen;
 mod phone;
+mod printer;
 mod speaker;
 mod ssd;
 mod tablet;
@@ -79,6 +81,8 @@ kinds! {
     Usb "usb" usb CORAL,
     Ssd "ssd" ssd BLUE,
     Webcam "webcam" webcam GRAPHITE,
+    Monitor "monitor" monitor SILVER,
+    Printer "printer" printer SILVER,
     Generic "generic" generic SILVER,
 }
 

@@ -732,6 +732,31 @@ impl Ui {
         })
     }
 
+    /// Choices that need some words each: one below the other, as wide as the card, with everything to compare in sight.
+    pub fn ways(&mut self, key: &str, ways: &[(&str, &str)], chosen: Option<usize>) -> Option<usize> {
+        const LEFT: f32 = 46.0;
+        let w = self.w - 2.0 * PAD;
+        let head = self.measure("X", STRONG, w)[1];
+        let (mut y, mut places) = (self.y, vec![]);
+        for (_, about) in ways {
+            let h = head + self.measure(about, SMALL.wrapped(), w - LEFT - 14.0)[1] + 24.0;
+            places.push([self.x + PAD, y, w, h]);
+            y += h + 10.0;
+        }
+        self.block(y - 10.0 - self.y);
+        self.choices(key, &places, chosen, |ui, i, a, on, t| {
+            let c = ui.colors;
+            ui.fill(a, 12.0, c.control, 0.7 + 0.6 * t.over as u8 as f32);
+            ui.outline([a[0] + 1.0, a[1] + 1.0, a[2] - 2.0, a[3] - 2.0], 11.0, 2.0, c.accent, on);
+            let mark = [a[0] + 15.0, a[1] + 12.0 + head / 2.0 - 9.0, 18.0, 18.0];
+            ui.outline(mark, 9.0, 1.5, c.soft, 1.0 - on);
+            ui.fill(mark, 9.0, c.accent, on);
+            ui.fill([mark[0] + 5.0, mark[1] + 5.0, 8.0, 8.0], 4.0, c.on_accent, on);
+            ui.text(ways[i].0, STRONG, a[0] + LEFT, a[1] + 11.0, w - LEFT, c.text);
+            ui.text(ways[i].1, SMALL.wrapped(), a[0] + LEFT, a[1] + 13.0 + head, w - LEFT - 14.0, c.soft);
+        })
+    }
+
     fn choices(&mut self, key: &str, places: &[Area], chosen: Option<usize>, mut draw: impl FnMut(&mut Ui, usize, Area, f32, Touch)) -> Option<usize> {
         let whole = id((key, "choices"));
         let (mut new, mut focused) = (None, self.focus == Some(whole));

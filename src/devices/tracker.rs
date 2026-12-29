@@ -11,7 +11,7 @@ const BRIEF: Duration = Duration::from_secs(10);
 /// A radio may take this long to come back when the program starts; who was on its way then is no news either.
 const RADIOS: Duration = Duration::from_secs(20);
 /// Wireless mice, keyboards and pens, and small things nobody knows the kind of, switch their radio off to save power: coming back
-/// from such a nap is no news.
+/// from such a nap is no news. Monitors go away when they are switched off, or when the PC switches off its screens.
 /// This is how long it may take when the user has chosen nothing else.
 const NAP: Duration = Duration::from_secs(30 * 60);
 /// A radio that is lost for less than this has not left: some devices drop their connection every few seconds.
@@ -41,7 +41,7 @@ struct Known {
 
 impl Known {
     fn naps(&self) -> bool {
-        self.device.bluetooth && matches!(self.device.kind, Kind::Mouse | Kind::Keyboard | Kind::Pen | Kind::Generic)
+        self.device.kind == Kind::Monitor || self.device.bluetooth && matches!(self.device.kind, Kind::Mouse | Kind::Keyboard | Kind::Pen | Kind::Generic)
     }
 }
 

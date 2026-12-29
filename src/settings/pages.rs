@@ -119,6 +119,8 @@ fn sign(kind: Kind) -> &'static str {
         Kind::Usb => "\u{e88e}",
         Kind::Ssd => "\u{eda2}",
         Kind::Webcam => "\u{e8b8}",
+        Kind::Monitor => "\u{e7f4}",
+        Kind::Printer => "\u{e749}",
         Kind::Generic => "\u{e772}",
     }
 }
@@ -1029,7 +1031,7 @@ fn nap_at(minutes: u32) -> usize {
 fn naps(ui: &mut Ui, m: &mut Model) {
     ui.row(
         m.t("They go to sleep by themselves"),
-        m.t("Mice, keyboards and pens disconnect after a while to save their battery, and come back as soon as you touch them. So that you do not get a notification each time, RustyPop only tells you when they were away for long. The same goes for small Bluetooth devices whose kind is not known."),
+        m.t("Mice, keyboards and pens disconnect after a while to save their battery, and come back as soon as you touch them. So that you do not get a notification each time, RustyPop only tells you when they were away for long. The same goes for monitors and for small Bluetooth devices whose kind is not known."),
         [0.0; 2],
     );
     let now = m.settings.nap_minutes;
@@ -1076,14 +1078,14 @@ fn general(ui: &mut Ui, m: &mut Model) {
         }
     });
     ui.group(m.t("When to tell me"), |ui| {
-        let about = match m.settings.notify {
-            Notify::Smart => m.t("The calm choice: mice and keyboards that only slept for a while are left out, and you choose below what else you want to know."),
-            Notify::Always => m.t("Each time a device connects or disconnects, whichever it is and even if it is back at once, one after the other. Right after starting or waking up the PC nothing is told."),
-            Notify::Windows => m.t("What Windows says, at the moment it says it: every connection and disconnection, also on waking up. Nothing is waited for, and a new notification takes the place of the one on the screen. A device with a bad connection may tell you a lot."),
-        };
-        ui.row("", about, [0.0; 2]);
+        ui.block(0.0);
         const ALL: [Notify; 3] = [Notify::Smart, Notify::Always, Notify::Windows];
-        if let Some(i) = ui.chips("notify", &[m.t("Smart"), m.t("Always"), m.t("Like Windows")], ALL.iter().position(|n| *n == m.settings.notify)) {
+        let ways = [
+            (m.t("Smart"), m.t("The calm choice. It tells you when something is connected. It says nothing of a mouse, a keyboard or a monitor that only slept for a while, and tells you of disconnections only if you turn that on below.")),
+            (m.t("Always"), m.t("It tells you everything: each connection and each disconnection, also of what only slept. Every notification is shown to its end, one after the other. Only right after starting or waking up the PC it is silent.")),
+            (m.t("Like Windows"), m.t("It tells you everything too, but at the very moment Windows says it, also on waking up. A new notification cuts off the one on the screen. A device with a bad connection may tell you a lot.")),
+        ];
+        if let Some(i) = ui.ways("notify", &ways, ALL.iter().position(|n| *n == m.settings.notify)) {
             (m.settings.notify, m.dirty, m.ask) = (ALL[i], true, Some(Ask::Nap));
             ui.again = true;
         }

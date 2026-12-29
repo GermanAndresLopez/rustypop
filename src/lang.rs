@@ -90,6 +90,8 @@ impl Lang {
             Kind::Usb => "USB drive",
             Kind::Ssd => "External disk",
             Kind::Webcam => "Webcam",
+            Kind::Monitor => "Monitor",
+            Kind::Printer => "Printer",
             Kind::Generic => "Device",
         })
     }

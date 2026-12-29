@@ -8,7 +8,8 @@ use windows::Win32::Devices::Properties::*;
 use windows::Win32::Foundation::DEVPROPKEY;
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumeInformationW, GetVolumeNameForVolumeMountPointW, GetVolumePathNamesForVolumeNameW};
 use windows::Win32::System::Ioctl::GUID_DEVINTERFACE_VOLUME;
-use windows::core::{GUID, HSTRING, PCWSTR};
+use windows::Win32::System::Registry::{HKEY, KEY_READ, RegCloseKey, RegQueryValueExW};
+use windows::core::{GUID, HSTRING, PCWSTR, w};
 
 use super::Message;
 use super::classify::Facts;
@@ -46,6 +47,8 @@ pub struct Volume {
 #[derive(Clone, Debug)]
 pub struct Plugged {
     pub container: u128,
+    /// Nothing is known but that something hangs on the cable: a phone that only charges, or a thing whose parts are still to come.
+    pub bare: bool,
     pub facts: Facts,
     pub volume: Option<Volume>,
 }
@@ -146,7 +149,7 @@ pub fn batteries() -> HashMap<u128, u8> {
 
 /// All that is plugged in and is not a part of the PC.
 pub fn plugged() -> Vec<Plugged> {
-    const BUSES: [&str; 9] = ["USB\\", "USBSTOR\\", "HID\\", "SCSI\\", "SD\\", "XBOXGIP\\", "GIP\\", "SWD\\MMDEVAPI\\", "SWD\\WPDBUSENUM\\"];
+    const BUSES: [&str; 12] = ["DISPLAY\\", "USBPRINT\\", "SWD\\PRINTENUM\\", "USB\\", "USBSTOR\\", "HID\\", "SCSI\\", "SD\\", "XBOXGIP\\", "GIP\\", "SWD\\MMDEVAPI\\", "SWD\\WPDBUSENUM\\"];
     let (mut nodes, mut wireless) = (vec![], HashSet::new());
     for id in present() {
         if is_bluetooth(&id) {
@@ -161,7 +164,7 @@ pub fn plugged() -> Vec<Plugged> {
             container,
             class: string(node, &DEVPKEY_Device_Class).unwrap_or_default(),
             service: string(node, &DEVPKEY_Device_Service).unwrap_or_default(),
-            own_name: string(node, &DEVPKEY_Device_BusReportedDeviceDesc),
+            own_name: string(node, &DEVPKEY_Device_BusReportedDeviceDesc).or_else(|| id.to_uppercase().starts_with("DISPLAY\\").then(|| screen_name(&edid(node)?)).flatten()),
             name: string(node, &DEVPKEY_Device_FriendlyName),
             ids: [strings(node, &DEVPKEY_Device_HardwareIds), strings(node, &DEVPKEY_Device_CompatibleIds)].concat().join(" ").to_uppercase(),
             removable: property(node, &DEVPKEY_Device_RemovalPolicy).is_some_and(|(_, b)| b.first() == Some(&3)),
@@ -171,15 +174,15 @@ pub fn plugged() -> Vec<Plugged> {
     // What is connected through Bluetooth is told by Bluetooth.
     nodes.retain(|n| !wireless.contains(&n.container));
     let found = gather(nodes);
-    if !found.iter().any(|f| f.1.classes.iter().any(|c| c == "DiskDrive")) {
-        return found.into_iter().map(|(container, facts)| Plugged { container, facts, volume: None }).collect();
+    if !found.iter().any(|f| f.2.classes.iter().any(|c| c == "DiskDrive")) {
+        return found.into_iter().map(|(container, bare, facts)| Plugged { container, bare, facts, volume: None }).collect();
     }
     let mut volumes = volumes();
-    found.into_iter().map(|(container, facts)| Plugged { container, facts, volume: volumes.remove(&container) }).collect()
+    found.into_iter().map(|(container, bare, facts)| Plugged { container, bare, facts, volume: volumes.remove(&container) }).collect()
 }
 
-/// Puts the nodes of each physical device together. Hubs and what is of no interest are left out.
-fn gather(nodes: Vec<Node>) -> Vec<(u128, Facts)> {
+/// Puts the nodes of each physical device together, and says whether it is bare. Mere hubs are left out.
+fn gather(nodes: Vec<Node>) -> Vec<(u128, bool, Facts)> {
     let mut groups: BTreeMap<u128, Vec<Node>> = BTreeMap::new();
     for n in nodes {
         groups.entry(n.container).or_default().push(n);
@@ -188,41 +191,68 @@ fn gather(nodes: Vec<Node>) -> Vec<(u128, Facts)> {
     for (container, mut nodes) in groups {
         // By their interface's number, which is a part of the id.
         nodes.sort_by_key(|n| n.id.to_uppercase().split("&MI_").nth(1).map_or("00".to_string(), |s| s.chars().take(2).collect()));
-        let on_cable = nodes.iter().any(|n| ["USB\\", "SD\\", "XBOXGIP\\", "GIP\\"].iter().any(|b| n.id.to_uppercase().starts_with(b)));
-        let hub = |n: &Node| n.class == "USB" || n.class.is_empty() || n.class == "Billboard" || n.service.to_lowercase().starts_with("usbhub");
-        let more_than_a_device: bool = nodes.iter().any(|n| matches!(n.class.as_str(), "Monitor" | "Printer" | "PrintQueue" | "Bluetooth"));
-        let has = |ids: &str| nodes.iter().any(|n| n.ids.contains(ids));
-        let phone = has("CLASS_FF&SUBCLASS_42&PROT_01") || nodes.iter().any(|n| n.class.to_lowercase().starts_with("android"));
-        // A phone that shares its internet is a network card too: Android's way of doing so, or files to look at beside it.
-        let shares = phone || has("CLASS_E0&SUBCLASS_01&PROT_03") || nodes.iter().any(|n| n.class == "WPD" && n.id.to_uppercase().starts_with("USB\\"));
-        let network = nodes.iter().any(|n| n.class == "Net");
-        if !on_cable || nodes.iter().all(hub) || more_than_a_device || network && !shares {
+        let from = |n: &Node, bus: &str| n.id.to_uppercase().starts_with(bus);
+        let on_cable = nodes.iter().any(|n| ["USB\\", "SD\\", "XBOXGIP\\", "GIP\\", "DISPLAY\\"].iter().any(|b| from(n, b)));
+        let hub = |n: &Node| n.class == "Billboard" || n.service.to_lowercase().starts_with("usbhub");
+        // What did not even tell Windows its number is no device yet.
+        let broken = |n: &Node| n.id.to_uppercase().contains("VID_0000");
+        let bare = nodes.iter().all(|n| hub(n) || n.class == "USB" || n.class.is_empty());
+        if !on_cable || bare && nodes.iter().any(|n| hub(n) || broken(n)) {
             continue;
         }
+        let phone = nodes.iter().any(|n| n.ids.contains("CLASS_FF&SUBCLASS_42&PROT_01") || n.class.to_lowercase().starts_with("android"));
         let sound = |way: &str| nodes.iter().any(|n| n.id.to_uppercase().starts_with(&format!("SWD\\MMDEVAPI\\{{0.0.{way}.")));
-        let name = nodes.iter().filter(|n| n.id.to_uppercase().starts_with("USB\\")).find_map(|n| n.own_name.clone()).or_else(|| nodes.iter().find_map(|n| n.name.clone()));
+        let name = nodes.iter().filter(|n| from(n, "USB\\") || from(n, "DISPLAY\\")).find_map(|n| n.own_name.clone()).or_else(|| nodes.iter().find_map(|n| n.name.clone()));
         let disks: Vec<&Node> = nodes.iter().filter(|n| n.class == "DiskDrive").collect();
         let facts = Facts {
             plays: sound("0"),
             records: sound("1"),
             // Usage page 1, joystick and game pad; page 13 (digitizers), pen.
             gamepad: nodes.iter().any(|n| n.ids.contains("HID_DEVICE_SYSTEM_GAME") || n.ids.contains("UP:0001_U:0005") || n.ids.contains("UP:0001_U:0004") || n.id.to_uppercase().contains("&IG_")),
+            monitor: nodes.iter().any(|n| n.class == "Monitor"),
+            printer: nodes.iter().any(|n| matches!(n.class.as_str(), "Printer" | "PrintQueue") || n.service.eq_ignore_ascii_case("usbprint")),
             phone,
             pen: nodes.iter().any(|n| n.ids.contains("UP:000D_U:0002")),
             fixed_disk: disks.iter().any(|d| d.id.to_uppercase().starts_with("SCSI\\") || !d.removable && !d.ids.contains("GENDISK")) || nodes.iter().any(|n| n.service.eq_ignore_ascii_case("UASPStor")),
             name: name.filter(|n| !says_nothing(n)),
-            classes: nodes.iter().map(|n| n.class.clone()).filter(|c| !c.is_empty()).collect(),
+            // Windows also calls the slots of a card reader portable devices.
+            classes: nodes.iter().filter(|n| !from(n, "SWD\\WPDBUSENUM")).map(|n| n.class.clone()).filter(|c| !c.is_empty()).collect(),
             ..Facts::default()
         };
-        out.push((container, facts));
+        out.push((container, bare, facts));
     }
     out
+}
+
+/// What a screen says of itself: the block that every screen hands over, which Windows keeps in the registry.
+fn edid(node: u32) -> Option<Vec<u8>> {
+    let (mut key, mut data, mut size) = (HKEY::default(), vec![0u8; 512], 512u32);
+    // SAFETY: the key is only read, and closed again; the buffer is as long as `size` says.
+    unsafe {
+        if CM_Open_DevNode_Key(node, KEY_READ.0, 0, RegDisposition_OpenExisting, &mut key, CM_REGISTRY_HARDWARE) != CR_SUCCESS {
+            return None;
+        }
+        let r = RegQueryValueExW(key, w!("EDID"), None, None, Some(data.as_mut_ptr()), Some(&mut size));
+        let _ = RegCloseKey(key);
+        r.is_ok().then(|| {
+            data.truncate(size as usize);
+            data
+        })
+    }
+}
+
+/// The name in it: one of four pieces of 18 bytes, marked with 0xFC, ends with a line feed.
+fn screen_name(edid: &[u8]) -> Option<String> {
+    let piece = [54, 72, 90, 108].iter().filter_map(|at| edid.get(*at..at + 18)).find(|p| p[..4] == [0, 0, 0, 0xfc])?;
+    let name: String = piece[5..].iter().take_while(|b| **b != b'\n').filter(|b| (32..127).contains(*b)).map(|b| *b as char).collect();
+    Some(name.trim().to_string()).filter(|n| !n.is_empty())
 }
 
 /// Names that would tell the user less than what kind of thing it is.
 fn says_nothing(name: &str) -> bool {
     let n = name.trim().to_lowercase();
-    const EMPTY: [&str; 14] = [
+    const EMPTY: [&str; 18] = [
+        "usb printing", "impresoras usb", "generic pnp monitor", "monitor pnp",
         "usb input device", "dispositivo de entrada usb", "usb composite device", "dispositivo compuesto usb", "mass storage", "usb device", "usb receiver", "2.4g receiver", "receiver",
         "usb disk", "storage device", "dongle", "hid-compliant", "compatible con hid",
     ];
@@ -328,38 +358,54 @@ mod tests {
             node(1, r"HID\VID_1&PID_2&MI_01\7", "Keyboard", ""),
             node(1, r"USB\VID_1&PID_2&MI_01\6", "HIDClass", ""),
             node(1, r"HID\VID_1&PID_2&MI_00\7", "Mouse", ""),
-            node(2, r"USB\VID_3&PID_4\1", "USB", "Hub"),
+            Node { service: "usbhub".into(), ..node(2, r"USB\VID_3&PID_4\1", "USB", "Hub") },
             node(3, r"USB\VID_5&PID_6\1", "USB", "Disk 3000"),
             node(3, r"USBSTOR\DISK&VEN\1", "DiskDrive", ""),
         ]);
         assert_eq!(found.len(), 2, "the hub is left out: {found:?}");
-        assert_eq!((classify(&found[0].1, None).0, found[0].1.name.as_deref()), (Kind::Mouse, Some("Fast Mouse")));
-        assert_eq!(found[1].1.name.as_deref(), Some("Disk 3000"));
+        assert_eq!((classify(&found[0].2, None).0, found[0].2.name.as_deref()), (Kind::Mouse, Some("Fast Mouse")));
+        assert_eq!(found[1].2.name.as_deref(), Some("Disk 3000"));
     }
 
     #[test]
     fn sound_tells_its_direction() {
         let f = gather(vec![node(1, r"USB\VID_1&PID_2\5", "MEDIA", "Desk"), node(1, r"SWD\MMDEVAPI\{0.0.1.00000000}.{X}", "AudioEndpoint", "")]);
-        assert!(f[0].1.records && !f[0].1.plays);
-        assert_eq!(classify(&f[0].1, None).0, Kind::Microphone);
+        assert!(f[0].2.records && !f[0].2.plays);
+        assert_eq!(classify(&f[0].2, None).0, Kind::Microphone);
     }
 
     #[test]
-    fn a_screen_or_a_network_card_is_not_announced() {
-        assert!(gather(vec![node(1, r"USB\VID_1\5", "Net", "LAN")]).is_empty());
-        assert!(gather(vec![node(1, r"SWD\MMDEVAPI\{0.0.0.00000000}.{X}", "AudioEndpoint", "TV")]).is_empty());
+    fn screens_printers_and_network_cards_are_devices_too() {
+        let of = |nodes| gather(nodes).into_iter().next().map(|(_, bare, f)| (classify(&f, None).0, bare));
+        assert_eq!(of(vec![node(1, r"USB\VID_1\5", "Net", "LAN")]), Some((Kind::Generic, false)));
+        assert_eq!(of(vec![node(1, r"DISPLAY\ABC\5", "Monitor", "Wide 27"), node(1, r"SWD\MMDEVAPI\{0.0.0.00000000}.{X}", "AudioEndpoint", "")]), Some((Kind::Monitor, false)));
+        assert_eq!(of(vec![node(1, r"USB\VID_1\5", "USB", "Jet"), node(1, r"USBPRINT\JET\7", "Printer", ""), node(1, r"USB\VID_1&MI_01\5", "Image", "")]), Some((Kind::Printer, false)));
+        assert_eq!(of(vec![node(1, r"SWD\PRINTENUM\{X}", "PrintQueue", "Print to a file")]), None, "nothing that is plugged in");
+        assert_eq!(of(vec![node(1, r"SWD\MMDEVAPI\{0.0.0.00000000}.{X}", "AudioEndpoint", "TV")]), None);
+        // A phone that only charges; a hub; one that did not answer.
+        assert_eq!(of(vec![node(1, r"USB\VID_1\5", "USB", "Phone")]), Some((Kind::Phone, true)));
+        assert_eq!(of(vec![Node { service: "USBHUB3".into(), ..node(1, r"USB\VID_1\5", "USB", "Hub") }]), None);
+        assert_eq!(of(vec![node(1, r"USB\VID_0000&PID_0002\5", "USB", "")]), None);
+    }
+
+    #[test]
+    fn a_screen_says_its_name() {
+        let mut edid = vec![0u8; 128];
+        edid[72..90].copy_from_slice(b"\0\0\0\xfc\0Wide 27\n     ");
+        assert_eq!(screen_name(&edid).as_deref(), Some("Wide 27"));
+        assert_eq!((screen_name(&[0; 128]), screen_name(&[])), (None, None));
     }
 
     #[test]
     fn a_phone_that_shares_its_internet_is_one() {
         let with = |ids: &str, n: Node| Node { ids: ids.into(), ..n };
-        let kind = |nodes| gather(nodes).first().map(|f| classify(&f.1, None).0);
+        let kind = |nodes| gather(nodes).first().map(|f| classify(&f.2, None).0);
         let net = || with(r"USB\CLASS_E0&SUBCLASS_01&PROT_03", node(1, r"USB\VID_1&PID_2&MI_00\6", "Net", "Pixel"));
         assert_eq!(kind(vec![net()]), Some(Kind::Generic), "it may be a modem");
         assert_eq!(kind(vec![net(), with(r"USB\CLASS_FF&SUBCLASS_42&PROT_01", node(1, r"USB\VID_1&PID_2&MI_01\6", "USBDevice", ""))]), Some(Kind::Phone));
         assert_eq!(kind(vec![node(1, r"USB\VID_1&PID_2&MI_00\6", "WPD", "Pixel"), node(1, r"USB\VID_1&PID_2&MI_01\6", "Net", "")]), Some(Kind::Phone));
         // A dock with a network card and a card reader.
-        assert_eq!(kind(vec![node(1, r"USB\VID_1\5", "Net", "Dock"), node(1, r"SWD\WPDBUSENUM\X", "WPD", "")]), None);
+        assert_eq!(kind(vec![node(1, r"USB\VID_1\5", "Net", "Dock"), node(1, r"SWD\WPDBUSENUM\X", "WPD", "")]), Some(Kind::Generic));
     }
 
     #[test]
@@ -371,7 +417,7 @@ mod tests {
     fn this_pc_can_be_asked() {
         // Whatever is plugged in: it must answer without failing, and never name the PC itself.
         assert!(!present().is_empty());
-        assert!(plugged().iter().all(|p| p.container != INTERNAL.to_u128() && !p.facts.classes.is_empty()));
+        assert!(plugged().iter().all(|p| p.container != INTERNAL.to_u128()));
         batteries();
     }
 }

@@ -172,9 +172,9 @@ fn store(folder: &Path) -> Result<()> {
         }
         Ok(())
     };
-    let mut sheet = Sheet::new([w * 5, h * 3], |_, _| NIGHT);
+    let mut sheet = Sheet::new([w * 6, h * 3], |_, _| NIGHT);
     for (i, kind) in Kind::ALL.iter().enumerate() {
-        tile(&mut sheet, *kind, ModelStyle::Premium, [i % 5 * w, i / 5 * h])?;
+        tile(&mut sheet, *kind, ModelStyle::Premium, [i % 6 * w, i / 6 * h])?;
     }
     sheet.png(&folder.join("store-devices.png"))?;
     let mut sheet = Sheet::new([w * 4, h * 3], |_, _| NIGHT);
@@ -200,7 +200,7 @@ fn pictures(to: &Path, lang: Lang) -> Result<()> {
     // All devices, in each style.
     for (style, name) in STYLES.into_iter().zip(STYLE_NAMES) {
         let [w, h] = step(0.75);
-        let mut sheet = Sheet::new([(w * 3 + 18) as usize, (h * 5 + 18) as usize], |_, _| NIGHT);
+        let mut sheet = Sheet::new([(w * 3 + 18) as usize, (h * Kind::ALL.len().div_ceil(3) as i32 + 18) as usize], |_, _| NIGHT);
         for (i, kind) in Kind::ALL.iter().enumerate() {
             let at = [18 + i as i32 % 3 * w, 18 + i as i32 / 3 * h];
             Actor::new(&gpu, &role(*kind, style, say(*kind)), &look)?.play(&gpu, &mut sheet, at, FINAL, 1.0)?;
