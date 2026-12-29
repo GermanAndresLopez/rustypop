@@ -472,7 +472,7 @@ fn card(ui: &mut Ui, m: &mut Model) {
     if m.welcome {
         let (title, about) = (
             m.t("Welcome! Connect something, or see it now"),
-            m.t("RustyPop waits beside the clock. When a device connects, its card appears for a few seconds."),
+            m.t("RustyPop works in the background. When a device connects, its card appears for a few seconds."),
         );
         ui.group("", |ui| {
             let see = m.t("See a demo");
@@ -902,13 +902,13 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
 
 fn general(ui: &mut Ui, m: &mut Model) {
     ui.group("", |ui| {
-        if ui.toggle("startup", m.t("Start with Windows"), m.t("RustyPop waits beside the clock from the moment you sign in."), m.autostart) {
+        if ui.toggle("startup", m.t("Start with Windows"), m.t("RustyPop opens by itself when you sign in."), m.autostart) {
             let done = if m.autostart { autostart::remove(autostart::name()) } else { autostart::add(autostart::name()).inspect_err(|e| log::error!("the startup entry cannot be written: {e}")).is_ok() };
             if done {
                 m.autostart = !m.autostart;
             }
         }
-        if ui.toggle("tray", m.t("Icon beside the clock"), m.t("RustyPop works without it too. To come back to these settings, open RustyPop again."), m.settings.tray_icon) {
+        if ui.toggle("tray", m.t("Show the icon in the system tray"), m.t("It is the small RustyPop icon in the taskbar, next to the time. Cards keep appearing without it. To come back to these settings, open RustyPop again."), m.settings.tray_icon) {
             (m.settings.tray_icon, m.dirty, m.ask) = (!m.settings.tray_icon, true, Some(Ask::Tray));
         }
         // Without the icon there is no menu to end it from.
