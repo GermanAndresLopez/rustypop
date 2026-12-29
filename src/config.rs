@@ -157,6 +157,10 @@ pub struct Settings {
     pub card_on_disconnect: bool,
     /// Tell when a connected device's battery runs low, not only when it connects.
     pub low_battery_alert: bool,
+    /// Bluetooth mice, keyboards and pens get a card each time they come back, also from a short sleep.
+    pub nap_always: bool,
+    /// If not: only when they were away for longer than this.
+    pub nap_minutes: u32,
     pub sound: bool,
     pub sound_in: Sound,
     pub sound_out: Sound,
@@ -195,6 +199,8 @@ impl Default for Settings {
             frame_rate: FrameRate::default(),
             card_on_disconnect: false,
             low_battery_alert: true,
+            nap_always: false,
+            nap_minutes: 30,
             sound: true,
             sound_in: Sound::default(),
             sound_out: Sound::default(),
@@ -229,6 +235,7 @@ impl Settings {
         }
         good.duration_seconds = good.duration_seconds.min(60);
         good.volume = good.volume.min(100);
+        good.nap_minutes = good.nap_minutes.clamp(1, 24 * 60);
         good.card_scale = good.card_scale.clamp(70, 160);
         good.own_position = good.own_position.map(|v| v.min(1000));
         Some(good)

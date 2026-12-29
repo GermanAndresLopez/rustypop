@@ -95,6 +95,13 @@ impl App {
         }
     }
 
+    /// Tells the detector what the settings say about mice and keyboards that sleep.
+    fn refresh_nap(&self) {
+        if let Some(s) = self.settings.as_deref().map(|f| config::load(f).settings) {
+            devices::set_nap(if s.nap_always { 0 } else { s.nap_minutes });
+        }
+    }
+
     /// Shows the icon beside the clock or takes it away, as the settings say.
     fn refresh_tray(&mut self, hwnd: HWND) {
         let wanted = self.settings.as_deref().is_none_or(|f| config::load(f).settings.tray_icon);
@@ -321,6 +328,7 @@ fn run(look_path: Option<PathBuf>, with_settings: bool) -> windows::core::Result
         });
     }
     let window = hwnd.0 as isize;
+    with_app(|a| a.refresh_nap());
     let detector = devices::start(move |events| {
         // Also without events: the list in the settings has changed.
         cards::add(events);
@@ -421,7 +429,7 @@ fn show_cards() {
         match ask {
             settings::Ask::Demo(kind, key) => cards::show_demo(&mut stage, kind, key.as_deref(), file.as_deref(), &look, lang),
             // Done as they came.
-            settings::Ask::Language | settings::Ask::Tray | settings::Ask::Quit => {}
+            settings::Ask::Language | settings::Ask::Tray | settings::Ask::Nap | settings::Ask::Quit => {}
             settings::Ask::Place => {
                 if let Some(Err(e)) = file.as_deref().map(|f| cards::place(&mut stage, f, &look, lang)) {
                     log::error!("{e}");
@@ -470,11 +478,12 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         }
         WM_TRAY => on_tray(hwnd, lp.0 as u32 & 0xffff),
         WM_ASKED => {
-            let (mut language, mut tray, mut quit) = (false, false, false);
+            let (mut language, mut tray, mut nap, mut quit) = (false, false, false, false);
             ASKED.lock().unwrap_or_else(|e| e.into_inner()).retain(|a| {
                 match a {
                     settings::Ask::Language => language = true,
                     settings::Ask::Tray => tray = true,
+                    settings::Ask::Nap => nap = true,
                     settings::Ask::Quit => quit = true,
                     _ => return true,
                 }
@@ -487,6 +496,9 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             if language {
                 with_app(App::refresh_language);
+            }
+            if nap {
+                with_app(|a| a.refresh_nap());
             }
             if tray {
                 with_app(|a| a.refresh_tray(hwnd));

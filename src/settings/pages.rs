@@ -52,6 +52,8 @@ pub enum Ask {
     Language,
     /// The icon beside the clock was switched on or off; the settings are saved.
     Tray,
+    /// Another choice for mice and keyboards that sleep; the settings are saved.
+    Nap,
     Quit,
 }
 
@@ -900,6 +902,43 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
     }
 }
 
+/// How long mice and keyboards may sleep, in minutes: a few short times, then whole hours up to a day.
+const NAPS: [u32; 5] = [5, 10, 15, 30, 45];
+const LAST_NAP: usize = NAPS.len() + 23;
+
+fn nap(at: usize) -> u32 {
+    NAPS.get(at).copied().unwrap_or_else(|| (at - NAPS.len() + 1) as u32 * 60)
+}
+
+/// The place of a time on the slider; one written into the file by hand gets the next one.
+fn nap_at(minutes: u32) -> usize {
+    (0..LAST_NAP).find(|i| nap(*i) >= minutes).unwrap_or(LAST_NAP)
+}
+
+fn naps(ui: &mut Ui, m: &mut Model) {
+    ui.row(
+        m.t("They go to sleep by themselves"),
+        m.t("Mice, keyboards and pens disconnect after a while to save their battery, and come back as soon as you touch them. So that you do not get a card each time, RustyPop only tells you when they were away for long. The same goes for any Bluetooth device that keeps losing its connection."),
+        [0.0; 2],
+    );
+    if ui.toggle("nap", m.t("Always tell me"), m.t("A card each time they come back, even after a short sleep. Only interruptions of less than 10 seconds are left out."), m.settings.nap_always) {
+        (m.settings.nap_always, m.dirty, m.ask) = (!m.settings.nap_always, true, Some(Ask::Nap));
+    }
+    if m.settings.nap_always {
+        return;
+    }
+    let now = m.settings.nap_minutes;
+    let time = if now % 60 == 0 { format!("{} h", now / 60) } else { format!("{now} min") };
+    let a = ui.row(m.t("Tell me if they were away for more than"), &format!("{time}. {}", m.t("If they come back sooner, no card appears.")), [260.0, 28.0]);
+    let last = LAST_NAP as f32;
+    if let Some(v) = ui.slider("naps", a, nap_at(now) as f32 / last, 1.0 / last) {
+        let new = nap((v * last).round() as usize);
+        if new != now {
+            (m.settings.nap_minutes, m.dirty, m.ask) = (new, true, Some(Ask::Nap));
+        }
+    }
+}
+
 fn general(ui: &mut Ui, m: &mut Model) {
     ui.group("", |ui| {
         if ui.toggle("startup", m.t("Start with Windows"), m.t("RustyPop opens by itself when you sign in."), m.autostart) {
@@ -935,10 +974,12 @@ fn general(ui: &mut Ui, m: &mut Model) {
         if ui.toggle("low", m.t("When a battery runs low"), m.t("Once, at 20 %. Only for devices that tell Windows how full they are."), m.settings.low_battery_alert) {
             (m.settings.low_battery_alert, m.dirty) = (!m.settings.low_battery_alert, true);
         }
-        if ui.toggle("leaves", m.t("When a device disconnects"), m.t("Mice, keyboards and pens that go to sleep are never told."), m.settings.card_on_disconnect) {
+        let sleepers = if m.settings.nap_always { m.t("Also mice, keyboards and pens, each time they go to sleep.") } else { m.t("Mice, keyboards and pens that go to sleep are never told.") };
+        if ui.toggle("leaves", m.t("When a device disconnects"), sleepers, m.settings.card_on_disconnect) {
             (m.settings.card_on_disconnect, m.dirty) = (!m.settings.card_on_disconnect, true);
         }
     });
+    ui.group(m.t("Bluetooth mice and keyboards"), |ui| naps(ui, m));
     ui.group(m.t("Animation"), |ui| {
         ui.row(m.t("Frames per second"), m.t("30 spares the battery and the graphics card. Automatic uses 30 on battery and 60 when plugged in."), [0.0; 2]);
         const RATES: [FrameRate; 3] = [FrameRate::Sixty, FrameRate::Thirty, FrameRate::Auto];
@@ -980,6 +1021,13 @@ pub mod tests {
             ask: None,
             work: [1536.0, 824.0],
         }
+    }
+
+    #[test]
+    fn every_time_for_naps_has_its_place() {
+        assert_eq!((nap(3), nap(5), nap(LAST_NAP)), (30, 60, 24 * 60));
+        assert!((0..=LAST_NAP).all(|i| nap_at(nap(i)) == i));
+        assert_eq!((nap(nap_at(50)), nap(nap_at(1))), (60, 5));
     }
 
     #[test]

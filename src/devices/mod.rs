@@ -9,6 +9,7 @@ mod tracker;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -59,6 +60,13 @@ impl Default for Device {
 pub struct Seen {
     pub connected: bool,
     pub device: Device,
+}
+
+/// How many minutes a mouse or keyboard may sleep without being told of when it is back; 0: it always is.
+static NAP: AtomicU32 = AtomicU32::new(30);
+
+pub fn set_nap(minutes: u32) {
+    NAP.store(minutes, Ordering::Relaxed);
 }
 
 /// What the detector saw last.
@@ -233,6 +241,8 @@ fn work(to: Sender<Message>, from: Receiver<Message>, tell: impl Fn(Vec<Event>))
             *last = seen;
             changed
         };
+        let nap = NAP.load(Ordering::Relaxed);
+        tracker.nap = (nap > 0).then(|| Duration::from_secs(nap as u64 * 60));
         let events = tracker.update(now, connected);
         for e in &events {
             if let Event::Left(d) = e {

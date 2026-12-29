@@ -11,7 +11,8 @@ const BRIEF: Duration = Duration::from_secs(10);
 /// A radio may take this long to come back when the program starts; who was on its way then is no news either.
 const RADIOS: Duration = Duration::from_secs(20);
 /// Wireless mice, keyboards and pens, and small things nobody knows the kind of, switch their radio off to save power, and so may others: coming back from such a nap is no news.
-const NAP: Duration = Duration::from_secs(2 * 60 * 60);
+/// This is how long it may take when the user has chosen nothing else.
+const NAP: Duration = Duration::from_secs(30 * 60);
 /// Who has come back this often after a brief absence is taken for one that naps, whatever it is.
 const BLINKS: u32 = 3;
 /// A radio that is lost for less than this has not left: some devices drop their connection every few seconds.
@@ -49,18 +50,25 @@ impl Known {
 /// What is remembered of a device that left a short while ago.
 struct Gone {
     at: Instant,
-    until: Instant,
+    naps: bool,
     told_low: bool,
     blinks: u32,
 }
 
-#[derive(Default)]
 pub struct Tracker {
+    /// How long a nap may take. `None`: those who nap are told of like all others.
+    pub nap: Option<Duration>,
     here: HashMap<String, Known>,
     gone: HashMap<String, Gone>,
     /// Until then everything that comes counts as having been there.
     quiet_until: Option<Instant>,
     begun: Option<Instant>,
+}
+
+impl Default for Tracker {
+    fn default() -> Tracker {
+        Tracker { nap: Some(NAP), here: HashMap::new(), gone: HashMap::new(), quiet_until: None, begun: None }
+    }
 }
 
 impl Tracker {
@@ -78,7 +86,9 @@ impl Tracker {
     pub fn update(&mut self, now: Instant, connected: Vec<Device>) -> Vec<Event> {
         let silent = self.begun.is_none() || self.quiet_until.is_some_and(|t| now < t);
         let begun = *self.begun.get_or_insert(now);
-        self.gone.retain(|_, g| now < g.until);
+        let nap = self.nap;
+        // Measured now and not when they left: the user may have chosen another time meanwhile.
+        self.gone.retain(|_, g| now < g.at + nap.filter(|_| g.naps).unwrap_or(BRIEF));
         let mut events = vec![];
 
         let left: Vec<String> = self.here.keys().filter(|k| !connected.iter().any(|d| d.key == **k)).cloned().collect();
@@ -90,9 +100,8 @@ impl Tracker {
             }
             if let Some(k) = self.here.remove(&key) {
                 let naps = k.naps();
-                let until = since + if naps { NAP } else { BRIEF };
-                self.gone.insert(key, Gone { at: since, until, told_low: k.told_low, blinks: k.blinks });
-                if !silent && !naps && self.quiet_until.is_none_or(|t| since >= t) {
+                self.gone.insert(key, Gone { at: since, naps, told_low: k.told_low, blinks: k.blinks });
+                if !silent && (!naps || nap.is_none()) && self.quiet_until.is_none_or(|t| since >= t) {
                     events.push(Event::Left(k.device));
                 }
             }
@@ -182,14 +191,32 @@ mod tests {
         let d = Device { bluetooth: true, ..device("a", Some(15)) };
         t.update(now, vec![]);
         assert_eq!(t.update(now + s(21), vec![d.clone()]), [Event::Arrived(d.clone())]);
-        for minute in [10, 40, 90] {
+        for minute in [10, 25, 40] {
             let at = now + s(minute * 60);
             assert_eq!([t.update(at, vec![]), t.update(at + s(3), vec![])], [vec![], vec![]]);
             assert_eq!(t.update(at + s(600), vec![d.clone()]), [], "neither the mouse nor its low battery again");
         }
         t.update(now + s(8000), vec![]);
         t.update(now + s(8003), vec![]);
-        assert_eq!(t.update(now + s(8000 + 7300), vec![d.clone()]), [Event::Arrived(d)]);
+        assert_eq!(t.update(now + s(8000 + 1810), vec![d.clone()]), [Event::Arrived(d)]);
+    }
+
+    #[test]
+    fn how_long_a_nap_may_take_is_the_users_choice() {
+        let (mut t, now) = (Tracker::default(), Instant::now());
+        let d = Device { bluetooth: true, ..device("a", None) };
+        t.update(now, vec![d.clone()]);
+        let mut away = |from: u64, secs: u64, nap: Option<u64>| {
+            t.nap = nap.map(s);
+            t.update(now + s(from), vec![]);
+            let left = t.update(now + s(from + 3), vec![]);
+            (left, t.update(now + s(from + secs), vec![d.clone()]))
+        };
+        let (came, left) = (vec![Event::Arrived(d.clone())], vec![Event::Left(d.clone())]);
+        assert_eq!(away(100, 200, Some(300)), (vec![], vec![]));
+        assert_eq!(away(1000, 400, Some(300)), (vec![], came.clone()));
+        assert_eq!(away(2000, 60, None), (left.clone(), came));
+        assert_eq!(away(3000, 8, None), (left, vec![]), "hardly away");
     }
 
     #[test]
