@@ -57,6 +57,8 @@ struct Gone {
 pub struct Tracker {
     /// How long a nap may take. `None`: every coming and going is told, however short.
     pub nap: Option<Duration>,
+    /// Nothing is held back that Windows says, except at the very start.
+    pub as_windows: bool,
     /// What was not told and why, for the log. Without names.
     pub notes: Vec<String>,
     here: HashMap<String, Known>,
@@ -68,7 +70,7 @@ pub struct Tracker {
 
 impl Default for Tracker {
     fn default() -> Tracker {
-        Tracker { nap: Some(NAP), notes: vec![], here: HashMap::new(), gone: HashMap::new(), quiet_until: None, begun: None }
+        Tracker { nap: Some(NAP), as_windows: false, notes: vec![], here: HashMap::new(), gone: HashMap::new(), quiet_until: None, begun: None }
     }
 }
 
@@ -110,7 +112,7 @@ impl Tracker {
             }
         }
         for device in connected {
-            let silent = silent || device.bluetooth && now - begun < RADIOS;
+            let silent = silent || device.bluetooth && !self.as_windows && now - begun < RADIOS;
             let low = device.battery.is_some_and(|b| b <= LOW);
             match self.here.get_mut(&device.key) {
                 None => {
@@ -249,6 +251,18 @@ mod tests {
             t.update(at, vec![]);
             assert_eq!(t.update(at + s(3), vec![]), [Event::Left(d.clone())]);
             assert_eq!(t.update(at + s(6), vec![d.clone()]), [Event::Arrived(d.clone())]);
+        }
+    }
+
+    #[test]
+    fn as_windows_says_it() {
+        let (mut t, now) = (Tracker { nap: None, as_windows: true, ..Tracker::default() }, Instant::now());
+        let d = Device { bluetooth: true, ..device("a", None) };
+        t.update(now, vec![]);
+        for ms in [6000, 6010, 6020] {
+            let at = now + Duration::from_millis(ms);
+            assert_eq!(t.update(at, vec![d.clone()]), [Event::Arrived(d.clone())]);
+            assert_eq!(t.update(at + Duration::from_millis(5), vec![]), [Event::Left(d.clone())]);
         }
     }
 

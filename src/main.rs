@@ -95,10 +95,10 @@ impl App {
         }
     }
 
-    /// Tells the detector what the settings say about mice and keyboards that sleep.
+    /// Tells the detector what the settings say about which comings and goings are told.
     fn refresh_nap(&self) {
         if let Some(s) = self.settings.as_deref().map(|f| config::load(f).settings) {
-            devices::set_nap(if s.nap_always { 0 } else { s.nap_minutes });
+            devices::set_notify(s.notify, s.nap_minutes);
         }
     }
 

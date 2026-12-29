@@ -22,7 +22,7 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::card::Content;
 use crate::card::models::Kind;
-use crate::card::window::{Ending, Showing, show};
+use crate::card::window::{Ending, News, Showing, show};
 use crate::config::{ModelStyle, Settings, Sound, Tone};
 use crate::devices::{self, Seen};
 use crate::lang::Lang;
@@ -49,8 +49,8 @@ pub struct Order {
 #[derive(Serialize, Deserialize)]
 enum ToCard {
     Show(Box<Order>),
-    /// More is known about what is on the screen.
-    Say(Content),
+    /// For what is on the screen.
+    News(News),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -115,7 +115,7 @@ impl Drop for Waker {
 
 impl Stage {
     /// Shows a card and waits for its end; messages are handled meanwhile. `update` gives something new to say, if there is.
-    pub fn show(&mut self, order: &Order, update: &dyn Fn() -> Option<Content>) -> Result<Ending, String> {
+    pub fn show(&mut self, order: &Order, update: &dyn Fn() -> Option<News>) -> Result<Ending, String> {
         let shown = self.try_show(order, update);
         if shown.is_err() {
             self.0 = None;
@@ -123,7 +123,7 @@ impl Stage {
         shown
     }
 
-    fn try_show(&mut self, order: &Order, update: &dyn Fn() -> Option<Content>) -> Result<Ending, String> {
+    fn try_show(&mut self, order: &Order, update: &dyn Fn() -> Option<News>) -> Result<Ending, String> {
         if self.0.is_none() {
             let (send, receive) = channel();
             // SAFETY: a plain question.
@@ -158,8 +158,8 @@ impl Stage {
                 Err(TryRecvError::Disconnected) => return Err("the card's process ended".into()),
                 Err(TryRecvError::Empty) => {}
             }
-            if let Some(new) = update() {
-                let _ = process.tell(&ToCard::Say(new));
+            while let Some(new) = update() {
+                let _ = process.tell(&ToCard::News(new));
             }
             // SAFETY: waits for a message; every change above comes with one. Also the end of the process is one, by `Waker`.
             unsafe { MsgWaitForMultipleObjectsEx(None, u32::MAX, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
@@ -275,9 +275,9 @@ pub fn card() -> ExitCode {
             }
             let ending = show_order(&order, &|| {
                 let mut told = told();
-                let at = told.iter().position(|t| matches!(t, ToCard::Say(_)))?;
+                let at = told.iter().position(|t| matches!(t, ToCard::News(_)))?;
                 match told.remove(at) {
-                    Some(ToCard::Say(c)) => Some(c),
+                    Some(ToCard::News(n)) => Some(n),
                     _ => None,
                 }
             });
@@ -303,7 +303,7 @@ pub fn card() -> ExitCode {
 }
 
 /// Shows a card in this very process.
-pub fn show_order(o: &Order, update: &dyn Fn() -> Option<Content>) -> windows::core::Result<Ending> {
+pub fn show_order(o: &Order, update: &dyn Fn() -> Option<News>) -> windows::core::Result<Ending> {
     show(&Showing { kind: o.kind, model_style: o.model_style, tone: o.tone, content: &o.content, update, settings: &o.settings, look: &o.look, placing: o.placing })
 }
 

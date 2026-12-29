@@ -1,5 +1,6 @@
 //! From what the detector tells to the cards: which ones are shown, in which order, what they say and what a click does.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Mutex;
@@ -17,10 +18,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::card::models::Kind;
-use crate::card::window::Ending;
+use crate::card::window::{Ending, News};
 use crate::card::{Content, Level};
 use crate::child::{Order, Stage};
-use crate::config::{self, Settings};
+use crate::config::{self, Notify, Settings};
 use crate::devices::{self, Device, Event, LOW};
 use crate::lang::Lang;
 use crate::look::Look;
@@ -77,21 +78,26 @@ fn kind_of(d: &Device, settings: &Settings) -> Kind {
     settings.devices.get(&d.key).and_then(|c| c.kind.as_deref()).and_then(Kind::named).unwrap_or(d.kind)
 }
 
-/// The next card's events: one, or all arrivals when there are many.
-fn next(queue: &mut VecDeque<Event>, settings: &Settings) -> Vec<Event> {
-    let wanted = |d: &Device| settings.chosen(kind_of(d, settings).id(), Some(&d.key)).show;
-    queue.retain(|e| match e {
-        Event::Arrived(d) => {
-            let wanted = wanted(d);
-            if !wanted {
-                log::info!("not told: {} is switched off in the settings", kind_of(d, settings).id());
-            }
-            wanted
-        }
-        Event::Left(d) => settings.tells_leaving() && wanted(d),
-        Event::LowBattery(d) => settings.low_battery_alert && wanted(d),
+/// Whether the settings want a card for it.
+fn is_wanted(event: &Event, settings: &Settings) -> bool {
+    let shown = |d: &Device| settings.chosen(kind_of(d, settings).id(), Some(&d.key)).show;
+    match event {
+        Event::Arrived(d) => shown(d),
+        Event::Left(d) => settings.tells_leaving() && shown(d),
+        Event::LowBattery(d) => settings.low_battery_alert && shown(d),
         // It belongs to a card that is on the screen, or to none.
         Event::Updated(_) => false,
+    }
+}
+
+/// The next card's events: one, or all arrivals when there are many.
+fn next(queue: &mut VecDeque<Event>, settings: &Settings) -> Vec<Event> {
+    queue.retain(|e| {
+        let wanted = is_wanted(e, settings);
+        if let (Event::Arrived(d), false) = (e, wanted) {
+            log::info!("not told: {} is switched off in the settings", kind_of(d, settings).id());
+        }
+        wanted
     });
     let arrived = |e: &Event| matches!(e, Event::Arrived(_));
     if queue.iter().filter(|e| arrived(e)).count() > MANY {
@@ -168,11 +174,6 @@ pub fn show_waiting(stage: &mut Stage, file: Option<&Path>, look: &dyn Fn() -> (
         let kind = if many { Kind::Generic } else { kind_of(d, &settings) };
         let chosen = settings.chosen(kind.id(), (!many).then_some(d.key.as_str()));
         let said = if many { group(&events, &settings, lang) } else { content(event, own_name, lang) };
-        let update = || {
-            let mut queue = waiting();
-            let at = queue.iter().rposition(|e| matches!(e, Event::Updated(new) if new.key == d.key))?;
-            queue.remove(at).filter(|_| !many).map(|e| content(&e, own_name, lang))
-        };
         let leaving = matches!(event, Event::Left(_));
         let order = Order {
             kind,
@@ -185,6 +186,18 @@ pub fn show_waiting(stage: &mut Stage, file: Option<&Path>, look: &dyn Fn() -> (
             placing: false,
             leaving,
             opens: (!leaving).then(|| opens(d)),
+        };
+        let sent_away = Cell::new(false);
+        let update = || {
+            let mut queue = waiting();
+            if let Some(at) = queue.iter().rposition(|e| matches!(e, Event::Updated(new) if new.key == d.key)) {
+                return queue.remove(at).filter(|_| !many).map(|e| News::Say(content(&e, own_name, lang)));
+            }
+            let make_room = order.settings.notify == Notify::Windows && !sent_away.get() && queue.iter().any(|e| is_wanted(e, &order.settings));
+            make_room.then(|| {
+                sent_away.set(true);
+                News::Leave
+            })
         };
         match stage.show(&order, &update) {
             Ok(Ending::Quit) => return,
@@ -353,7 +366,7 @@ mod tests {
             enqueue(&mut q, Event::Arrived(device("a")));
         }
         assert_eq!(q, [Event::Arrived(device("b")), Event::Left(device("a")), Event::Arrived(device("a"))]);
-        let always = Settings { nap_always: true, ..Settings::default() };
+        let always = Settings { notify: Notify::Always, ..Settings::default() };
         next(&mut q, &always);
         assert_eq!(next(&mut q, &always), [Event::Left(device("a"))], "always means leaving too");
     }

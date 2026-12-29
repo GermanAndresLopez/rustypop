@@ -37,6 +37,9 @@ const CLASS: PCWSTR = w!("RustyPop.Card");
 /// Logical pixels the card travels when it comes and goes.
 const TRAVEL: f32 = 90.0;
 
+/// A card that has to make room for the next one stays this long in all.
+const READABLE: Duration = Duration::from_millis(1200);
+
 /// Radians the device turns for each logical pixel of a drag.
 const TURN: f32 = 0.0105;
 /// Logical pixels: a mouse that moved less than this has clicked.
@@ -66,14 +69,22 @@ pub enum Ending {
     Placed([u32; 2]),
 }
 
+/// What a card is told while it is on the screen.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum News {
+    Say(Content),
+    /// Another one waits for its place.
+    Leave,
+}
+
 /// A card to be shown.
 pub struct Showing<'a> {
     pub kind: Kind,
     pub model_style: ModelStyle,
     pub tone: Option<Tone>,
     pub content: &'a Content,
-    /// Something new to say, if there is.
-    pub update: &'a dyn Fn() -> Option<Content>,
+    /// Something new, if there is.
+    pub update: &'a dyn Fn() -> Option<News>,
     pub settings: &'a Settings,
     pub look: &'a Look,
     /// Dragging moves the card, to choose its place.
@@ -599,10 +610,15 @@ pub fn show(s: &Showing) -> Result<Ending> {
             log::info!("the monitors changed; the card takes its place again");
             again = true;
         }
-        if let Some(new) = (s.update)().filter(|new| *new != content) {
-            let had_level = content.level.is_some();
-            content = new;
-            again |= !card.say(s, &content, had_level)?;
+        match (s.update)() {
+            Some(News::Say(new)) if new != content => {
+                let had_level = content.level.is_some();
+                content = new;
+                again |= !card.say(s, &content, had_level)?;
+            }
+            // Two that come at the same moment: the first one can still be read.
+            Some(News::Leave) => card.leave_at = Some(Instant::now().max(begun + READABLE)),
+            _ => {}
         }
         if std::mem::take(&mut again) {
             let (clock, here, leave_at) = (card.clock, card.here, card.leave_at);

@@ -9,13 +9,14 @@ mod tracker;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 
 use crate::card::models::Kind;
+use crate::config::Notify;
 use bluetooth::Report;
 use classify::{Facts, Why, classify};
 pub use pnp::Volume;
@@ -24,6 +25,9 @@ pub use tracker::{Event, LOW};
 /// The parts of one device appear one after the other: this long without a new one, but no longer than the second in all.
 const SETTLE: Duration = Duration::from_millis(700);
 const AT_MOST: Duration = Duration::from_millis(2500);
+/// The same for what is plugged in when the user wants to be told as Windows says it: without it a keyboard would still be an unknown thing.
+const SOON: Duration = Duration::from_millis(250);
+const SOON_AT_MOST: Duration = Duration::from_secs(1);
 /// When a device that has just arrived is asked again for a battery it did not have yet.
 const ASK_AGAIN: [Duration; 3] = [Duration::from_millis(1500), Duration::from_secs(4), Duration::from_secs(9)];
 /// How often batteries are looked at while a device that reports one is connected.
@@ -67,8 +71,12 @@ pub struct Seen {
 /// How many minutes a mouse or keyboard may sleep without being told of when it is back; 0: all that comes and goes is told.
 static NAP: AtomicU32 = AtomicU32::new(30);
 
-pub fn set_nap(minutes: u32) {
-    NAP.store(minutes, Ordering::Relaxed);
+/// Told as Windows says it, at once.
+static AS_WINDOWS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_notify(notify: Notify, nap_minutes: u32) {
+    NAP.store(if notify == Notify::Smart { nap_minutes } else { 0 }, Ordering::Relaxed);
+    AS_WINDOWS.store(notify == Notify::Windows, Ordering::Relaxed);
 }
 
 /// What the detector saw last.
@@ -163,14 +171,15 @@ fn work(to: Sender<Message>, from: Receiver<Message>, tell: impl Fn(Vec<Event>))
     let mut first = Instant::now();
     tracker.quiet(first + STARTING);
     let mut due = Some(first + SETTLE);
-    let (mut look_again, mut stale) = (vec![], false);
+    // `stale`: when to look again at what is plugged in.
+    let (mut look_again, mut stale) = (vec![], None::<Instant>);
     // The Bluetooth devices whose battery was asked for, and the only controller's own battery.
     let mut asked: HashSet<String> = HashSet::new();
     let mut pad: Option<(String, u8)> = None;
     let mut next_batteries: Option<Instant> = None;
     let mut said: HashMap<String, Instant> = HashMap::new();
     loop {
-        let wake = [due, look_again.iter().min().copied(), next_batteries, tracker.due()].into_iter().flatten().min();
+        let wake = [due, stale, look_again.iter().min().copied(), next_batteries, tracker.due()].into_iter().flatten().min();
         let message = match wake {
             None => from.recv().map_err(|_| RecvTimeoutError::Disconnected),
             Some(t) => from.recv_timeout(t.saturating_duration_since(Instant::now())),
@@ -178,6 +187,7 @@ fn work(to: Sender<Message>, from: Receiver<Message>, tell: impl Fn(Vec<Event>))
         let now = Instant::now();
         match message {
             Ok(m) => {
+                let (at_once, wired) = (AS_WINDOWS.load(Ordering::Relaxed), matches!(m, Message::Plugged));
                 match m {
                     Message::Bluetooth(r) => match reports.get_mut(&r.id) {
                         Some(old) => {
@@ -190,15 +200,25 @@ fn work(to: Sender<Message>, from: Receiver<Message>, tell: impl Fn(Vec<Event>))
                         None => drop(reports.insert(r.id.clone(), r)),
                     },
                     Message::Unpaired(id) => drop(reports.remove(&id)),
-                    Message::Plugged => stale = true,
+                    Message::Plugged => {}
                     // Until it wakes up, however long that takes.
+                    Message::Suspending if at_once => {}
                     Message::Suspending => tracker.quiet(now + ASLEEP),
-                    Message::Resumed => tracker.quiet(now + WAKING),
+                    Message::Resumed => tracker.quiet(if at_once { now } else { now + WAKING }),
                 }
-                if due.is_none() {
+                if due.is_none() && stale.is_none() {
                     first = now;
                 }
-                due = Some((now + SETTLE).min(first + AT_MOST));
+                if !at_once {
+                    due = Some((now + SETTLE).min(first + AT_MOST));
+                    if wired || stale.is_some() {
+                        stale = due;
+                    }
+                } else if wired {
+                    stale = Some((now + SOON).min(first + SOON_AT_MOST));
+                } else {
+                    due = Some(now);
+                }
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => return,
@@ -208,7 +228,8 @@ fn work(to: Sender<Message>, from: Receiver<Message>, tell: impl Fn(Vec<Event>))
         due = None;
         let again = look_again.iter().any(|t| *t <= now) || next_batteries.is_some_and(|t| t <= now);
         look_again.retain(|t| *t > now);
-        if std::mem::take(&mut stale) {
+        if stale.is_some_and(|t| t <= now) {
+            stale = None;
             plugged = wired();
         }
         let here = |batteries: &HashMap<u128, u8>| -> Vec<Device> {
@@ -246,6 +267,7 @@ fn work(to: Sender<Message>, from: Receiver<Message>, tell: impl Fn(Vec<Event>))
         };
         let nap = NAP.load(Ordering::Relaxed);
         tracker.nap = (nap > 0).then(|| Duration::from_secs(nap as u64 * 60));
+        tracker.as_windows = AS_WINDOWS.load(Ordering::Relaxed);
         let events = tracker.update(now, connected);
         said.retain(|_, t| now < *t + SAID);
         for note in tracker.notes.drain(..) {

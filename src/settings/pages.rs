@@ -9,7 +9,7 @@ use crate::card::models::{Finish, Kind};
 use crate::card::place::{self, Rect};
 use crate::card::{Area, Layout};
 use crate::cards;
-use crate::config::{CardSize, CardStyle, Choice, FrameRate, ModelStyle, MonitorChoice, Position, Settings, Sound, Tone};
+use crate::config::{CardSize, CardStyle, Choice, FrameRate, ModelStyle, MonitorChoice, Notify, Position, Settings, Sound, Tone};
 use crate::devices::{Device, Seen};
 use crate::lang::Lang;
 use crate::look::{Color, Look};
@@ -54,7 +54,7 @@ pub enum Ask {
     Language,
     /// The icon beside the clock was switched on or off; the settings are saved.
     Tray,
-    /// Another choice for mice and keyboards that sleep; the settings are saved.
+    /// Another choice of what is told; the settings are saved.
     Nap,
     Quit,
 }
@@ -1075,17 +1075,25 @@ fn general(ui: &mut Ui, m: &mut Model) {
             ui.again = true;
         }
     });
-    ui.group("", |ui| {
-        if ui.toggle("always", m.t("Always tell me"), m.t("Each time a device connects or disconnects, whichever it is and even if it is back at once. Only starting, waking up, a pause and a full screen hold it back."), m.settings.nap_always) {
-            (m.settings.nap_always, m.dirty, m.ask) = (!m.settings.nap_always, true, Some(Ask::Nap));
+    ui.group(m.t("When to tell me"), |ui| {
+        let about = match m.settings.notify {
+            Notify::Smart => m.t("The calm choice: mice and keyboards that only slept for a while are left out, and you choose below what else you want to know."),
+            Notify::Always => m.t("Each time a device connects or disconnects, whichever it is and even if it is back at once, one after the other. Right after starting or waking up the PC nothing is told."),
+            Notify::Windows => m.t("What Windows says, at the moment it says it: every connection and disconnection, also on waking up. Nothing is waited for, and a new notification takes the place of the one on the screen. A device with a bad connection may tell you a lot."),
+        };
+        ui.row("", about, [0.0; 2]);
+        const ALL: [Notify; 3] = [Notify::Smart, Notify::Always, Notify::Windows];
+        if let Some(i) = ui.chips("notify", &[m.t("Smart"), m.t("Always"), m.t("Like Windows")], ALL.iter().position(|n| *n == m.settings.notify)) {
+            (m.settings.notify, m.dirty, m.ask) = (ALL[i], true, Some(Ask::Nap));
+            ui.again = true;
         }
     });
-    let always = m.settings.nap_always;
+    let always = m.settings.notify != Notify::Smart;
     ui.group(m.t("Also tell me"), |ui| {
         if ui.toggle("low", m.t("When a battery runs low"), m.t("Once, at 20 %. Only for devices that tell Windows how full they are."), m.settings.low_battery_alert) {
             (m.settings.low_battery_alert, m.dirty) = (!m.settings.low_battery_alert, true);
         }
-        // "Always" says so already.
+        // The others do so anyway.
         if !always && ui.toggle("leaves", m.t("When a device disconnects"), m.t("Mice, keyboards and pens that go to sleep are never told."), m.settings.card_on_disconnect) {
             (m.settings.card_on_disconnect, m.dirty) = (!m.settings.card_on_disconnect, true);
         }
