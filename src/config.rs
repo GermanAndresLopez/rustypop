@@ -11,8 +11,8 @@ use std::path::Path;
 #[serde(rename_all = "snake_case")]
 pub enum CardStyle {
     /// Follows rustyfiles.
-    #[default]
     Auto,
+    #[default]
     Glass,
     Light,
     Dark,
@@ -59,8 +59,8 @@ pub enum Position {
     TopCenter,
     TopRight,
     BottomLeft,
-    #[default]
     BottomCenter,
+    #[default]
     BottomRight,
     /// Where the user dragged it.
     Custom,

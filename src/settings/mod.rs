@@ -1,6 +1,7 @@
 //! The settings window. It lives in a process of its own (`child.rs`), draws only when something changes, and everything it made is let go
 //! when it closes.
 
+pub mod drawings;
 mod pages;
 mod preview;
 mod ui;
@@ -39,6 +40,7 @@ use windows::core::{HSTRING, PCWSTR, Result, w};
 
 pub use pages::{Ask, Page};
 use pages::{FIELD, Model};
+use drawings::{Desk, own_wallpaper};
 use preview::Preview;
 use ui::{Event, Ui, id, pixels};
 
@@ -285,15 +287,23 @@ impl Panel {
     }
 
     fn frame(&mut self, dt: f32, only_card: bool) -> Result<()> {
-        let Panel { ui, m, preview, target, size, scale, .. } = self;
+        let Panel { hwnd, ui, m, preview, target, size, scale, .. } = self;
         let stage = m.stage_area(*size);
+        // The desktop, as wide as the widest place where it is shown.
+        let wide = ((stage.map_or(size[0] - 262.0, |s| s[2])) * *scale).clamp(320.0, 2560.0) as u32;
+        if ui.desk.as_ref().is_none_or(|d| d.size[0] * 7 < wide * 5) {
+            // Only in the window it is the user's own.
+            let own = if hwnd.is_some() { own_wallpaper() } else { None };
+            ui.desk = Some(Desk::new(&ui.gpu, [wide, wide * 9 / 16], own.as_deref())?);
+        }
         match (m.spec(), stage) {
             (Some(spec), Some(stage)) => {
                 // While the scale is being dragged the picture is only stretched.
                 if !ui.held() {
                     preview.percent = m.settings.card_scale;
                 }
-                preview.step(&ui.gpu, spec, &m.look, (stage, *scale), dt, ui.still)?;
+                preview.place = (m.settings.position, m.settings.own_position);
+                preview.step(&ui.gpu, spec, &m.look, (stage, *scale), ui.desk.as_ref(), (dt, ui.still))?;
             }
             _ => preview.playing = false,
         }
@@ -311,14 +321,14 @@ impl Panel {
         let mut shown = Ok(());
         if only_card {
             if let Some(stage) = stage {
-                shown = preview.show(ui, stage, m.settings.card_scale, true);
+                shown = preview.show(ui, stage, m.settings.card_scale, Some(m.stage_buttons(stage)));
             }
         } else {
             // SAFETY: as above.
             unsafe { d.Clear(Some(&D2D1_COLOR_F { r: c.r as f32 / 255.0, g: c.g as f32 / 255.0, b: c.b as f32 / 255.0, a: 1.0 })) };
             ui.begin(dt);
             let percent = m.settings.card_scale;
-            pages::window(ui, m, *size, |ui, stage| shown = preview.show(ui, stage, percent, false));
+            pages::window(ui, m, *size, |ui, stage| shown = preview.show(ui, stage, percent, None));
             ui.end();
         }
         // SAFETY: ends what was begun above.
@@ -802,9 +812,9 @@ fn made_up_devices() -> Vec<Seen> {
     ]
 }
 
-/// What the mouse does in a film of the settings: at this second it clicks here (logical pixels).
+/// What the mouse does in a film of the settings: at this second it clicks here (logical pixels), or turns the wheel this far there.
 #[cfg(debug_assertions)]
-pub type Click = (f32, [f32; 2]);
+pub type Click = (f32, [f32; 2], Option<f32>);
 
 /// The settings while somebody uses them, without a window: `each` gets every picture.
 #[cfg(debug_assertions)]
@@ -820,14 +830,18 @@ pub fn film(start: Start, settings: Settings, (scale, frames, step): (f32, u32, 
     let mut done = 0;
     for i in 0..frames {
         let now = i as f32 * step;
-        if let Some((at, to)) = clicks.get(done) {
+        if let Some((at, to, wheel)) = clicks.get(done) {
             // It is on its way for the last 0.6 seconds, and slows down where it goes.
             if *at - now < 0.6 {
                 mouse = [0, 1].map(|k| mouse[k] + (to[k] - mouse[k]) * (step * 9.0).min(1.0));
             }
             if now >= *at {
                 mouse = *to;
-                panel.events.extend([Event::Move(to[0], to[1]), Event::Down(to[0], to[1]), Event::Up(to[0], to[1])]);
+                panel.events.push_back(Event::Move(to[0], to[1]));
+                match wheel {
+                    Some(by) => panel.events.push_back(Event::Wheel(*by)),
+                    None => panel.events.extend([Event::Down(to[0], to[1]), Event::Up(to[0], to[1])]),
+                }
                 done += 1;
             } else {
                 panel.events.push_back(Event::Move(mouse[0], mouse[1]));
@@ -841,7 +855,7 @@ pub fn film(start: Start, settings: Settings, (scale, frames, step): (f32, u32, 
         unsafe {
             d.SetTarget(panel.target.as_ref().map(|t| t.cast::<windows::Win32::Graphics::Direct2D::ID2D1Image>()).transpose()?.as_ref());
             d.BeginDraw();
-            let clicked = clicks.iter().any(|c| (0.0..0.25).contains(&(now - c.0)));
+            let clicked = clicks.iter().any(|c| c.2.is_none() && (0.0..0.25).contains(&(now - c.0)));
             let c = |v| crate::look::Color { r: v, g: v, b: v, a: 255 };
             panel.ui.dot(mouse[0], mouse[1], if clicked { 13.0 } else { 9.0 }, c(0), 0.35);
             panel.ui.dot(mouse[0], mouse[1], if clicked { 11.0 } else { 7.0 }, c(255), 0.85);

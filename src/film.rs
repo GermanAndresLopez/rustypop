@@ -20,6 +20,7 @@ use crate::cards::example;
 use crate::config::{CardSize, CardStyle, ModelStyle, Settings, Tone};
 use crate::lang::Lang;
 use crate::look::Look;
+use crate::settings::drawings::{CELL, COLUMNS, hills, model_of};
 use crate::settings::{self, Page, Start};
 
 /// Seconds between two pictures of a film, and the same for GIF, in hundredths.
@@ -56,6 +57,30 @@ impl Sheet {
         }
     }
 
+    /// Hills in the evening; with a taskbar that is `bar` high.
+    fn desktop(size: [usize; 2], bar: usize) -> Sheet {
+        let of = hills(size.map(|v| v as u32));
+        let mut s = Sheet { size, pixels: of.as_chunks::<4>().0.iter().map(|p| [p[2], p[1], p[0]]).collect() };
+        for p in &mut s.pixels[(size[1] - bar) * size[0]..] {
+            *p = [0, 1, 2].map(|i| (p[i] as f32 * 0.38 + [13.0, 16.0, 32.0][i] * 0.62) as u8);
+        }
+        let apps: [Rgb; 6] = [[255, 255, 255], [74, 163, 255], [255, 193, 74], [70, 201, 139], [255, 111, 97], [168, 132, 255]];
+        let (step, r) = (bar as f32 * 0.86, bar as f32 * 0.24);
+        for (i, c) in apps.into_iter().enumerate().filter(|_| bar > 0) {
+            let middle = [size[0] as f32 / 2.0 + (i as f32 - 2.5) * step, size[1] as f32 - bar as f32 / 2.0];
+            let corner = if i == 0 { r } else { r * 0.5 };
+            for y in size[1] - bar..size[1] {
+                for x in (middle[0] - r - 2.0) as usize..(middle[0] + r + 2.0) as usize {
+                    let out = [(x as f32 + 0.5 - middle[0]).abs() - r + corner, (y as f32 + 0.5 - middle[1]).abs() - r + corner].map(|v| v.max(0.0));
+                    let part = (corner - out[0].hypot(out[1]) + 0.5).clamp(0.0, 1.0);
+                    let to = &mut s.pixels[y * size[0] + x];
+                    *to = [0, 1, 2].map(|k| (to[k] as f32 + (c[k] as f32 - to[k] as f32) * part) as u8);
+                }
+            }
+        }
+        s
+    }
+
     fn png(&self, out: &Path) -> Result<()> {
         let pixels: Vec<u8> = self.pixels.iter().flat_map(|[r, g, b]| [*b, *g, *r, 255]).collect();
         write_png(&pixels, self.size.map(|v| v as u32), out)
@@ -85,6 +110,19 @@ impl Actor {
         Ok(Actor { painter: Painter::new(gpu, &card)?, canvas: Canvas::new(gpu, card.window_size())? })
     }
 
+    /// The glass of this card over the sheet as it is now, by the same code as on the screen; nothing if it has none.
+    fn glass(&self, sheet: &Sheet, at: [i32; 2], scale: f32, look: &Look) -> Option<(Vec<u8>, [u32; 2])> {
+        let (radius, dark) = self.painter.glass()?;
+        let r = self.painter.card_rect();
+        let size = [(r.right - r.left) as u32, (r.bottom - r.top) as u32];
+        let under: Vec<u8> = sheet.pixels.iter().flat_map(|[r, g, b]| [*b, *g, *r, 255]).collect();
+        let g = look.glass;
+        let params = rf_glass::LookParams { frost: g.frost, tint: g.tint, refraction: g.refraction, saturation: g.saturation };
+        let whole = sheet.size.map(|v| v as u32);
+        let drawn = rf_glass::render_offscreen_look((&under, whole[0], whole[1]), (at[0], at[1], size[0], size[1]), radius, scale, dark, &params, true, &[vec![]]);
+        drawn.inspect_err(|e| log::warn!("no glass: {e}")).ok()?.pop().map(|p| (p, size))
+    }
+
     /// Lays the card on a sheet, its body at `at`.
     fn play(&self, gpu: &Gpu, sheet: &mut Sheet, at: [i32; 2], time: f32, opacity: f32) -> Result<()> {
         self.painter.paint(gpu, &self.canvas.target, Shot { time, still: false, spin: 0.0 })?;
@@ -109,7 +147,7 @@ pub fn make(folder: &Path) -> ExitCode {
         Ok(())
     };
     let made = std::fs::create_dir_all(folder).map_err(|e| e.to_string()).and_then(|()| {
-        logo(folder).and_then(|()| store(folder)).map_err(|e| e.to_string())?;
+        logo(folder).and_then(|()| models(folder)).and_then(|()| store(folder)).map_err(|e| e.to_string())?;
         std::thread::scope(|s| {
             let threads = [(); 3].map(|()| s.spawn(one));
             threads.into_iter().try_for_each(|t| t.join().unwrap_or_else(|_| Err("a film broke off".into())))
@@ -126,6 +164,27 @@ pub fn make(folder: &Path) -> ExitCode {
 
 fn logo(folder: &Path) -> Result<()> {
     write_png(&crate::card::picture::straight(crate::logo::pixels(256)), [256, 256], &folder.join("rustypop-256.png"))
+}
+
+/// The pictures of the devices in the settings, on nothing: one of each, and the gamepad in the other styles.
+fn models(folder: &Path) -> Result<()> {
+    let (gpu, look, cell) = (Gpu::new()?, dark(), CELL as usize);
+    let all: Vec<_> = Kind::ALL.iter().map(|k| (*k, ModelStyle::Premium)).chain(STYLES[1..].iter().map(|s| (Kind::Gamepad, *s))).collect();
+    let size = [cell * COLUMNS, cell * all.len().div_ceil(COLUMNS)];
+    let mut sheet = vec![0u8; size[0] * size[1] * 4];
+    for (i, (kind, style)) in all.into_iter().enumerate() {
+        debug_assert_eq!(i, if style == ModelStyle::Premium { model_of(kind, style) } else { model_of(Kind::Gamepad, style) });
+        let content = Content { title: String::new(), state: String::new(), level: None };
+        let actor = Actor::new(&gpu, &Role { card: CardStyle::None, scale: cell as f32 / 140.0, ..role(kind, style, content) }, &look)?;
+        actor.painter.paint(&gpu, &actor.canvas.target, Shot { time: FINAL, still: false, spin: 0.0 })?;
+        let (r, drawn, wide) = (actor.painter.card_rect(), actor.canvas.pixels(&gpu)?, actor.canvas.size[0] as usize);
+        for y in 0..cell {
+            let from = ((r.top as usize + y) * wide + r.left as usize) * 4;
+            let to = ((i / COLUMNS * cell + y) * size[0] + i % COLUMNS * cell) * 4;
+            sheet[to..to + cell * 4].copy_from_slice(&drawn[from..from + cell * 4]);
+        }
+    }
+    write_png(&crate::card::picture::straight(sheet), size.map(|v| v as u32), &folder.join("models.png"))
 }
 
 const NIGHT: Rgb = [24, 25, 36];
@@ -184,11 +243,15 @@ fn store(folder: &Path) -> Result<()> {
         }
     }
     sheet.png(&folder.join("store-styles.png"))?;
-    let mut sheet = Sheet::new([1000, 640], wallpaper);
-    for (i, (kind, card)) in [(Kind::Buds, CardStyle::Dark), (Kind::Gamepad, CardStyle::Light), (Kind::Usb, CardStyle::Black)].into_iter().enumerate() {
+    let mut sheet = Sheet::desktop([1000, 640], 0);
+    for (i, (kind, card)) in [(Kind::Buds, CardStyle::Glass), (Kind::Gamepad, CardStyle::Light), (Kind::Usb, CardStyle::Glass)].into_iter().enumerate() {
         let content = example(kind, Lang::ENGLISH, false);
         let actor = Actor::new(&gpu, &Role { card, scale: 1.3, ..role(kind, ModelStyle::Premium, content) }, &look)?;
-        actor.play(&gpu, &mut sheet, [50 + 184 * i as i32, 28 + 202 * i as i32], FINAL, 1.0)?;
+        let at = [50 + 184 * i as i32, 28 + 202 * i as i32];
+        if let Some((glass, size)) = actor.glass(&sheet, at, 1.3, &look) {
+            sheet.lay(&glass, size, at, 1.0);
+        }
+        actor.play(&gpu, &mut sheet, at, FINAL, 1.0)?;
     }
     sheet.png(&folder.join("store-cards.png"))
 }
@@ -208,14 +271,18 @@ fn pictures(to: &Path, lang: Lang) -> Result<()> {
         sheet.png(&to.join(format!("devices-{}.png", name.to_lowercase())))?;
     }
 
-    // The backgrounds. Glass is left out: it shows what is behind the window, and there is no window here.
-    let grounds = [(CardStyle::Light, "Light"), (CardStyle::Dark, "Dark"), (CardStyle::Black, "Black"), (CardStyle::None, "None")];
+    // The backgrounds.
+    let grounds = [(CardStyle::Glass, "Glass"), (CardStyle::Auto, "Automatic"), (CardStyle::Light, "Light"), (CardStyle::Dark, "Dark"), (CardStyle::Black, "Black"), (CardStyle::None, "None")];
     let [w, h] = step(0.9);
-    let mut sheet = Sheet::new([(w * 2 + 30) as usize, (h * 2 + 30) as usize], wallpaper);
+    let mut sheet = Sheet::desktop([(w * 2 + 30) as usize, (h * 3 + 30) as usize], 0);
     for (i, (card, name)) in grounds.into_iter().enumerate() {
         let content = Content { title: lang.t(name).into(), ..say(Kind::Gamepad) };
         let at = [24 + i as i32 % 2 * w, 24 + i as i32 / 2 * h];
-        Actor::new(&gpu, &Role { card, scale: 0.9, ..role(Kind::Gamepad, ModelStyle::Premium, content) }, &look)?.play(&gpu, &mut sheet, at, FINAL, 1.0)?;
+        let actor = Actor::new(&gpu, &Role { card, scale: 0.9, ..role(Kind::Gamepad, ModelStyle::Premium, content) }, &look)?;
+        if let Some((glass, size)) = actor.glass(&sheet, at, 0.9, &look) {
+            sheet.lay(&glass, size, at, 1.0);
+        }
+        actor.play(&gpu, &mut sheet, at, FINAL, 1.0)?;
     }
     sheet.png(&to.join("backgrounds.png"))?;
 
@@ -251,10 +318,14 @@ fn pictures(to: &Path, lang: Lang) -> Result<()> {
 fn film_of_cards(to: &Path, lang: Lang) -> Result<()> {
     let (gpu, look) = (Gpu::new()?, dark());
     let mut film = Vec::new();
-    let empty = Sheet::new([560, 236], |_, _| NIGHT);
+    let (scale, size, bar) = (0.95, [640, 300], 32);
+    let empty = Sheet::desktop(size, bar);
+    let [w, h] = [410.0 * scale, 140.0 * scale].map(|v| v as i32);
+    let place = [size[0] as i32 - w - 18, (size[1] - bar) as i32 - h - 16];
     for kind in [Kind::Buds, Kind::Gamepad, Kind::Usb, Kind::Keyboard, Kind::Phone] {
         let content = example(kind, lang, false);
-        let actor = Actor::new(&gpu, &Role { scale: 1.12, ..role(kind, ModelStyle::Premium, content) }, &look)?;
+        let actor = Actor::new(&gpu, &Role { scale, card: CardStyle::Glass, ..role(kind, ModelStyle::Premium, content) }, &look)?;
+        let glass = actor.glass(&empty, place, scale, &look);
         let last = 3.3;
         for i in 0..(last / STEP) as u32 {
             let now = i as f32 * STEP;
@@ -263,7 +334,14 @@ fn film_of_cards(to: &Path, lang: Lang) -> Result<()> {
             let go = ((last - now - 0.06) / 0.3).clamp(0.0, 1.0);
             let here = come * go * (2.0 - go);
             let mut sheet = empty.clone();
-            actor.play(&gpu, &mut sheet, [50, 38 + ((1.0 - here) * 90.0) as i32], model_time(now), here.min(1.0))?;
+            let at = [place[0], place[1] + ((1.0 - here) * 70.0) as i32];
+            if let Some((glass, size)) = &glass {
+                sheet.lay(glass, *size, at, here.min(1.0));
+            }
+            actor.play(&gpu, &mut sheet, at, model_time(now), here.min(1.0))?;
+            // It comes from behind the taskbar.
+            let below = (size[1] - bar) * size[0];
+            sheet.pixels[below..].copy_from_slice(&empty.pixels[below..]);
             film.push(sheet);
         }
     }
@@ -301,8 +379,19 @@ fn film_of_styles(to: &Path, lang: Lang) -> Result<()> {
 /// Somebody goes through the styles in the settings.
 fn film_of_settings(to: &Path, lang: Lang) -> Result<()> {
     let mut film = Vec::new();
-    let (style, ground) = (|i: usize| [332.0 + 163.0 * i as f32, 635.0], |i: usize| [305.0 + 108.7 * i as f32, 434.0]);
-    let clicks = [(1.6, style(1)), (4.4, style(2)), (7.2, style(3)), (10.0, style(0)), (11.6, ground(2)), (13.2, ground(4)), (14.8, ground(0)), (16.2, [887.0, 181.0])];
+    // The styles are reached by the wheel.
+    let (style, ground) = (|i: usize| [330.0 + 163.0 * i as f32, 462.0], |i: usize| [360.0 + 217.0 * (i % 3) as f32, 505.0 + 122.0 * (i / 3) as f32]);
+    let clicks = [
+        (1.8, [466.0, 108.0], None),
+        (4.2, ground(2), None),
+        (5.8, ground(4), None),
+        (7.2, ground(1), None),
+        (8.8, style(1), Some(420.0)),
+        (9.8, style(1), None),
+        (12.2, style(2), None),
+        (14.6, style(3), None),
+        (17.0, style(0), None),
+    ];
     settings::film(Start { file: None, look: dark(), lang }, styled(ModelStyle::Premium), (0.85, (19.0 / STEP) as u32, STEP), &clicks, |drawn, size| {
         let mut sheet = Sheet::new(size.map(|v| v as usize), |_, _| [0; 3]);
         sheet.lay(&drawn, size, [0, 0], 1.0);
@@ -366,10 +455,13 @@ fn gif(film: &[Sheet], to: &Path) {
     let colors = palette(film);
     let mut nearest = vec![u8::MAX; 1 << 18];
     let exact: HashMap<Rgb, u8> = colors.iter().enumerate().map(|(i, c)| (*c, i as u8)).collect();
-    let mut find = |p: Rgb| {
+    // Neighbours are rounded differently: without it a soft sky has steps.
+    const GRAIN: [i16; 16] = [-7, 1, -5, 3, 5, -3, 7, -1, -4, 4, -6, 2, 8, 0, 6, -2];
+    let mut find = |p: Rgb, x: usize, y: usize| {
         if let Some(i) = exact.get(&p) {
             return *i;
         }
+        let p = p.map(|c| (c as i16 + GRAIN[y % 4 * 4 + x % 4]).clamp(0, 255) as u8);
         let known = &mut nearest[coarse(p)];
         if *known == u8::MAX {
             let far = |c: &Rgb| (0..3).map(|i| (c[i] as i32 - p[i] as i32).pow(2) * [3, 6, 1][i]).sum::<i32>();
@@ -386,7 +478,7 @@ fn gif(film: &[Sheet], to: &Path) {
     out.extend(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00");
     let mut last: Vec<u8> = vec![];
     for s in film {
-        let now: Vec<u8> = s.pixels.iter().map(|p| find(*p)).collect();
+        let now: Vec<u8> = s.pixels.iter().enumerate().map(|(i, p)| find(*p, i % w, i / w)).collect();
         let new = |i: usize| last.is_empty() || last[i] != now[i];
         let rows: Vec<usize> = (0..h).filter(|y| (0..w).any(|x| new(y * w + x))).collect();
         let (top, bottom) = (rows.first().copied().unwrap_or(0), rows.last().copied().unwrap_or(0));

@@ -400,6 +400,31 @@ fn make(sound: Sound, kind: Kind, leaving: bool) -> Vec<[f32; 2]> {
     out
 }
 
+/// How many bars show the shape of a sound.
+pub const BARS: usize = 18;
+
+/// How loud each sound is from its beginning to its end, 0 to 100: arriving, and leaving. Worked out once, by the test below, so that the
+/// gallery need not make all sounds to draw them.
+const SHAPES: [[[u8; BARS]; 2]; 9] = [
+    [[100, 47, 89, 59, 34, 25, 18, 16, 12, 8, 8, 65, 41, 16, 14, 11, 9, 6], [100, 45, 98, 51, 26, 24, 25, 19, 14, 10, 10, 8, 6, 4, 3, 2, 0, 0]],
+    [[67, 91, 81, 96, 100, 95, 85, 59, 50, 51, 46, 45, 35, 27, 19, 18, 16, 14], [100, 96, 100, 91, 90, 78, 60, 49, 41, 30, 21, 19, 16, 17, 14, 12, 12, 10]],
+    [[97, 86, 100, 92, 88, 74, 68, 50, 42, 35, 25, 99, 49, 30, 31, 25, 18, 16], [94, 79, 100, 87, 80, 69, 52, 38, 33, 23, 21, 14, 13, 12, 10, 9, 7, 5]],
+    [[100, 63, 90, 73, 51, 38, 28, 22, 16, 10, 10, 74, 44, 17, 15, 12, 10, 7], [100, 62, 93, 65, 42, 31, 32, 26, 20, 13, 11, 10, 8, 5, 5, 4, 3, 3]],
+    [[95, 82, 100, 90, 76, 65, 54, 51, 48, 44, 40, 67, 38, 34, 32, 29, 24, 19], [87, 78, 100, 96, 86, 80, 74, 69, 65, 60, 56, 50, 47, 43, 40, 38, 34, 31]],
+    [[100, 36, 92, 51, 31, 24, 22, 16, 13, 12, 8, 8, 6, 3, 0, 0, 0, 0], [100, 35, 89, 39, 24, 31, 18, 15, 14, 9, 9, 7, 4, 2, 0, 0, 0, 0]],
+    [[89, 87, 89, 100, 86, 70, 59, 50, 41, 30, 23, 17, 12, 11, 10, 8, 7, 5], [93, 90, 100, 100, 83, 68, 62, 55, 45, 34, 29, 23, 21, 16, 12, 9, 8, 6]],
+    [[91, 69, 100, 79, 62, 53, 45, 35, 26, 23, 19, 62, 37, 30, 23, 21, 15, 12], [100, 66, 92, 78, 60, 57, 56, 42, 35, 27, 20, 17, 15, 9, 9, 8, 7, 6]],
+    [[96, 65, 100, 91, 72, 48, 40, 35, 29, 29, 23, 61, 52, 36, 29, 20, 13, 10], [96, 70, 100, 75, 61, 50, 36, 30, 25, 21, 15, 14, 11, 10, 8, 6, 6, 5]],
+];
+
+/// The shape of a sound for its picture; the automatic one and silence have none.
+pub fn shape(sound: Sound, leaving: bool) -> Option<&'static [u8; BARS]> {
+    let i = GALLERY.iter().position(|s| *s == sound)?;
+    Some(&SHAPES[i][leaving as usize])
+}
+
+const GALLERY: [Sound; 9] = [Sound::Clay, Sound::Chime, Sound::Glass, Sound::Marimba, Sound::Harp, Sound::Drops, Sound::Soft, Sound::Retro, Sound::Hologram];
+
 /// A WAV file of 16 bits. The ear hears loudness by its square, and at full volume a card is still a quiet thing.
 fn wav(sound: &[[f32; 2]], volume: u32) -> Vec<u8> {
     let gain = (volume.min(100) as f32 / 100.0).powi(2) * 0.7 * i16::MAX as f32;
@@ -422,7 +447,20 @@ fn wav(sound: &[[f32; 2]], volume: u32) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const GALLERY: [Sound; 9] = [Sound::Clay, Sound::Chime, Sound::Glass, Sound::Marimba, Sound::Harp, Sound::Drops, Sound::Soft, Sound::Retro, Sound::Hologram];
+    #[test]
+    fn the_shapes_are_those_of_the_sounds() {
+        let of = |sound, leaving| {
+            // The first second and a bit: all that is heard clearly.
+            let s = make(sound, Kind::Generic, leaving);
+            let part = (1.1 * RATE) as usize / BARS;
+            let loud: [f32; BARS] = std::array::from_fn(|i| s.iter().skip(i * part).take(part).map(|v| v[0].abs()).fold(0.0, f32::max));
+            let most = loud.iter().fold(1e-6f32, |a, b| a.max(*b));
+            loud.map(|v| ((v / most).sqrt() * 100.0).round() as u8)
+        };
+        let real = GALLERY.map(|s| [of(s, false), of(s, true)]);
+        let near = real.iter().flatten().flatten().zip(SHAPES.iter().flatten().flatten()).all(|(a, b)| a.abs_diff(*b) <= 2);
+        assert!(near, "SHAPES must be {real:?}");
+    }
 
     #[test]
     fn every_sound_is_clean_and_short() {

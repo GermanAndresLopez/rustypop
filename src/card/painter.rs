@@ -324,6 +324,11 @@ impl Painter {
     pub fn has_glass(&self) -> bool {
         self.skin.glass
     }
+
+    /// The radius of the glass in pixels, and whether it is dark.
+    pub fn glass(&self) -> Option<(f32, bool)> {
+        self.skin.glass.then_some((self.layout.radius * self.scale, self.skin.dark))
+    }
 }
 
 impl Card<'_> {

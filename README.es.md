@@ -29,10 +29,10 @@ dibuja su propio motor sobre Direct3D 11.
 | | Medido |
 |---|---|
 | Esperando en la bandeja del sistema | **4,5 MB** de memoria, **0 ms de procesador en 20 s** |
-| Mientras se ve una notificación | 21 MB más, cerca del 3 % del procesador y el 15 % de la gráfica integrada, hasta 60 cuadros por segundo |
+| Mientras se ve una notificación | hasta 40 MB más con el fondo de cristal y 21 MB con uno liso; cerca del 3 % del procesador y el 15 % de la gráfica integrada, hasta 60 cuadros por segundo |
 | Después de la notificación | vuelve a 5 MB: la notificación es un proceso aparte que termina |
-| Con los ajustes abiertos | 32 MB más, sin gastar procesador si nada se mueve |
-| Descarga | 0,8 MB, un solo exe |
+| Con los ajustes abiertos | hasta 44 MB más, sin gastar procesador si nada se mueve |
+| Descarga | 1 MB, un solo exe |
 
 <sub>Versión final en Windows 10, Intel Core i5-6200U con su gráfica integrada, memoria privada. El porcentaje es sobre todos los núcleos del procesador.</sub>
 
@@ -71,10 +71,10 @@ Elige uno para todos los dispositivos, para un tipo de dispositivo o solo para u
 
 ## Fondos y tamaños
 
-Claro, oscuro, negro, cristal o sin fondo: solo el dispositivo y su texto. *Automático* sigue a rustyfiles o a Windows. El cristal curva y esmerila lo que hay
-detrás de la notificación; no sale en la imagen porque Windows lo deja fuera de las capturas.
+Cristal, claro, oscuro, negro o sin fondo: solo el dispositivo y su texto. *Automático* sigue a rustyfiles o a Windows. El cristal, con el que empieza, curva
+y esmerila lo que hay detrás de la notificación. Windows deja las notificaciones de cristal fuera de tus capturas de pantalla.
 
-<img src="assets/es/backgrounds.png" alt="Los fondos Claro, Oscuro, Negro y Sin fondo">
+<img src="assets/es/backgrounds.png" alt="Los fondos Cristal, Automático, Claro, Oscuro, Negro y Sin fondo">
 
 Una notificación compacta o una grande, y cada una en el tamaño que prefieras:
 
@@ -84,11 +84,11 @@ Una notificación compacta o una grande, y cada una en el tamaño que prefieras:
 
 <div align="center"><img src="assets/es/settings.gif" width="799" alt="Recorriendo los estilos y los fondos con la vista previa"></div>
 
-Cada cambio se ve al momento en una vista previa en vivo.
+Cada cambio se ve al momento en una vista previa en vivo, sobre un pequeño escritorio con tu propio fondo de pantalla.
 
 | | |
 |---|---|
-| <img src="assets/es/settings-position.png" alt="Posición"> **Posición**: seis lugares, o arrastra la notificación al tuyo | <img src="assets/es/settings-sounds.png" alt="Sonidos"> **Sonidos**: una galería de entrada y otra de salida |
+| <img src="assets/es/settings-position.png" alt="Posición"> **Posición**: abajo a la derecha, otros cinco lugares, o arrastra la notificación al tuyo | <img src="assets/es/settings-sounds.png" alt="Sonidos"> **Sonidos**: una galería de entrada y otra de salida |
 | <img src="assets/es/settings-type.png" alt="Tipos de dispositivo"> **Tipos de dispositivo**: estilo, color y sonido para cada tipo | <img src="assets/es/settings-device.png" alt="Un dispositivo"> **Mis dispositivos**: nombre, modelo, estilo y sonido para cada uno |
 | <img src="assets/es/introduction.png" alt="Presentación"> **La primera vez**: elige tu idioma | <img src="assets/es/settings-general.png" alt="General"> **General**: inicio, idioma, avisos de batería y animación |
 

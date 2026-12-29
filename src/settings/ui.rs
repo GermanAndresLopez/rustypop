@@ -19,6 +19,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_END, VK_HOME, VK_L
 use windows::core::Result;
 use windows_numerics::Vector2;
 
+use super::drawings::Desk;
 use crate::card::Area;
 use crate::card::anim::Spring;
 use crate::card::gpu::{Gpu, has_font, text_format};
@@ -201,6 +202,11 @@ pub struct Ui {
     scroll: Spring,
     scrolled: Option<Area>,
     logo: Option<ID2D1Bitmap1>,
+    /// The desktop on which notifications are shown, and the pictures of the devices.
+    pub desk: Option<Desk>,
+    pub models: Option<ID2D1Bitmap1>,
+    /// The badge of the next row.
+    mark: Option<(&'static str, u32)>,
 }
 
 const PAD: f32 = 18.0;
@@ -238,6 +244,9 @@ impl Ui {
             scroll: Spring::new(0.0, 0.22),
             scrolled: None,
             logo: None,
+            desk: None,
+            models: None,
+            mark: None,
         };
         ui.set_look(look);
         Ok(ui)
@@ -559,17 +568,27 @@ impl Ui {
     /// A title with its explanation at the left; gives the room for a control of this size at the right.
     pub fn row(&mut self, title: &str, about: &str, control: [f32; 2]) -> Area {
         self.divide();
-        let width = self.w - 2.0 * PAD - if control[0] > 0.0 { control[0] + 20.0 } else { 0.0 };
+        let mark = self.mark.take();
+        let left = PAD + if mark.is_some() { 46.0 } else { 0.0 };
+        let width = self.w - PAD - left - if control[0] > 0.0 { control[0] + 20.0 } else { 0.0 };
         let (t, d) = (if title.is_empty() { 0.0 } else { self.measure(title, STRONG.wrapped(), width)[1] }, if about.is_empty() { 0.0 } else { self.measure(about, SMALL.wrapped(), width)[1] + 2.0 });
         let height = (t + d + 26.0).max(control[1] + 24.0);
         let y = self.y + (height - t - d) / 2.0;
-        self.text(title, STRONG.wrapped(), self.x + PAD, y, width, self.colors.text);
+        if let Some((glyph, color)) = mark {
+            self.badge(glyph, color, [self.x + PAD, self.y + (height - 32.0) / 2.0, 32.0, 32.0]);
+        }
+        self.text(title, STRONG.wrapped(), self.x + left, y, width, self.colors.text);
         if d > 0.0 {
-            self.text(about, SMALL.wrapped(), self.x + PAD, y + t + 2.0, width, self.colors.soft);
+            self.text(about, SMALL.wrapped(), self.x + left, y + t + 2.0, width, self.colors.soft);
         }
         let a = [self.x + self.w - PAD - control[0], self.y + (height - control[1]) / 2.0, control[0], control[1]];
         self.y += height;
         a
+    }
+
+    /// The next row gets a badge.
+    pub fn mark(&mut self, glyph: &'static str, color: u32) {
+        self.mark = Some((glyph, color));
     }
 
     /// Room under the last row, over the card's whole width.
@@ -683,10 +702,6 @@ impl Ui {
         }
     }
 
-    pub fn forget_logo(&mut self) {
-        self.logo = None;
-    }
-
     pub fn button(&mut self, key: &str, text: &str, a: Area, main: bool) -> bool {
         let id_ = self.button_id(key);
         let t = self.touch(id_, a, true);
@@ -736,14 +751,15 @@ impl Ui {
         })
     }
 
-    /// Choices that need some words each: one below the other, as wide as the card, with everything to compare in sight.
-    pub fn ways(&mut self, key: &str, ways: &[(&str, &str)], chosen: Option<usize>) -> Option<usize> {
+    /// Choices that need some words each: one below the other, as wide as the card, with everything to compare in sight. `draw` explains one
+    /// of them with a picture, `high` high.
+    pub fn ways(&mut self, key: &str, ways: &[(&str, &str)], chosen: Option<usize>, high: f32, mut draw: impl FnMut(&mut Ui, usize, Area)) -> Option<usize> {
         const LEFT: f32 = 46.0;
         let w = self.w - 2.0 * PAD;
         let head = self.measure("X", STRONG, w)[1];
         let (mut y, mut places) = (self.y, vec![]);
         for (_, about) in ways {
-            let h = head + self.measure(about, SMALL.wrapped(), w - LEFT - 14.0)[1] + 24.0;
+            let h = head + self.measure(about, SMALL.wrapped(), w - LEFT - 14.0)[1] + 34.0 + high;
             places.push([self.x + PAD, y, w, h]);
             y += h + 10.0;
         }
@@ -758,6 +774,7 @@ impl Ui {
             ui.fill([mark[0] + 5.0, mark[1] + 5.0, 8.0, 8.0], 4.0, c.on_accent, on);
             ui.text(ways[i].0, STRONG, a[0] + LEFT, a[1] + 11.0, w - LEFT, c.text);
             ui.text(ways[i].1, SMALL.wrapped(), a[0] + LEFT, a[1] + 13.0 + head, w - LEFT - 14.0, c.soft);
+            draw(ui, i, [a[0] + LEFT, a[1] + a[3] - high - 12.0, a[2] - LEFT - 14.0, high]);
         })
     }
 

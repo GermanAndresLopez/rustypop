@@ -29,10 +29,10 @@ program's own renderer on Direct3D 11.
 | | Measured |
 |---|---|
 | Waiting in the system tray | **4.5 MB** of memory, **0 ms of processor time in 20 s** |
-| While a notification is shown | 21 MB more, about 3 % of the processor and 15 % of the integrated graphics, up to 60 frames per second |
+| While a notification is shown | up to 40 MB more with the glass background, 21 MB with a plain one; about 3 % of the processor and 15 % of the integrated graphics, up to 60 frames per second |
 | After the notification | back to 5 MB: the notification is a process of its own that ends |
-| While the settings are open | 32 MB more, no processor time when nothing moves |
-| Download | 0.8 MB, a single exe |
+| While the settings are open | up to 44 MB more, no processor time when nothing moves |
+| Download | 1 MB, a single exe |
 
 <sub>Release build on Windows 10, Intel Core i5-6200U with its integrated graphics, private memory. The processor's share is of all its cores.</sub>
 
@@ -71,10 +71,10 @@ Choose one for all devices, for a type of device, or for just one of yours.
 
 ## Backgrounds and sizes
 
-Light, dark, black, glass, or none at all: only the device and its text. *Automatic* follows rustyfiles, or Windows. Glass bends and frosts what is
-behind the notification; it is not in the picture because Windows keeps it out of screenshots.
+Glass, light, dark, black, or none at all: only the device and its text. *Automatic* follows rustyfiles, or Windows. Glass, which it starts with, bends
+and frosts what is behind the notification. Windows keeps a notification of glass out of your screenshots.
 
-<img src="assets/en/backgrounds.png" alt="The backgrounds Light, Dark, Black and None">
+<img src="assets/en/backgrounds.png" alt="The backgrounds Glass, Automatic, Light, Dark, Black and None">
 
 A compact notification or a large one, each as big as you like:
 
@@ -84,11 +84,11 @@ A compact notification or a large one, each as big as you like:
 
 <div align="center"><img src="assets/en/settings.gif" width="799" alt="Going through the styles and backgrounds with the live preview"></div>
 
-Every choice is shown at once in a live preview.
+Every choice is shown at once in a live preview, on a small desktop with your own wallpaper.
 
 | | |
 |---|---|
-| <img src="assets/en/settings-position.png" alt="Position"> **Position**: six places, or drag the notification to your own | <img src="assets/en/settings-sounds.png" alt="Sounds"> **Sounds**: a gallery for arriving and for leaving |
+| <img src="assets/en/settings-position.png" alt="Position"> **Position**: bottom right, five other places, or drag the notification to your own | <img src="assets/en/settings-sounds.png" alt="Sounds"> **Sounds**: a gallery for arriving and for leaving |
 | <img src="assets/en/settings-type.png" alt="Device types"> **Device types**: style, colour and sound for each type | <img src="assets/en/settings-device.png" alt="One device"> **My devices**: a name, model, style and sound for each |
 | <img src="assets/en/introduction.png" alt="Introduction"> **The first time**: choose your language | <img src="assets/en/settings-general.png" alt="General"> **General**: start, language, battery warnings and animation |
 

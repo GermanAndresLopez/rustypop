@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
-use super::preview::Spec;
+use super::drawings::{Screen, model_of, rgb};
+use super::preview::{Spec, buttons};
 use super::ui::{between, BODY, HEAD, Id, SMALL, STRONG, TITLE, Type, Ui, id};
 use crate::autostart;
 use crate::card::models::{Finish, Kind};
@@ -14,7 +15,7 @@ use crate::config::{CardSize, CardStyle, Choice, FrameRate, ModelStyle, MonitorC
 use crate::devices::{Device, Seen};
 use crate::lang::Lang;
 use crate::look::{Color, Look};
-use crate::sound::Player;
+use crate::sound::{self, Player};
 use crate::{child, logging, paths};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,45 +101,13 @@ pub struct Model {
 
 pub const SIDE: f32 = 214.0;
 const TOP: f32 = 78.0;
-const STAGE: f32 = 206.0;
+const STAGE: f32 = 264.0;
 pub const FIELD: &str = "name field";
-
-/// Windows' icon font has a sign for each.
-fn sign(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Buds => "\u{e7f6}",
-        Kind::Headset => "\u{e95b}",
-        Kind::Wired => "\u{e7f6}",
-        Kind::Speaker => "\u{e7f5}",
-        Kind::Microphone => "\u{e720}",
-        Kind::Phone => "\u{e8ea}",
-        Kind::Tablet => "\u{e70a}",
-        Kind::Watch => "\u{e916}",
-        Kind::Keyboard => "\u{e765}",
-        Kind::Mouse => "\u{e962}",
-        Kind::Gamepad => "\u{e7fc}",
-        Kind::Wheel => "\u{e804}",
-        Kind::Pen => "\u{edc6}",
-        Kind::Drawing => "\u{e76d}",
-        Kind::Usb => "\u{e88e}",
-        Kind::Sd => "\u{e7f1}",
-        Kind::Ssd => "\u{eda2}",
-        Kind::Webcam => "\u{e8b8}",
-        Kind::Monitor => "\u{e7f4}",
-        Kind::Printer => "\u{e749}",
-        Kind::Scanner => "\u{e8fe}",
-        Kind::Generic => "\u{e772}",
-    }
-}
 
 const SOUNDS: [Sound; 11] =
     [Sound::Auto, Sound::Clay, Sound::Chime, Sound::Glass, Sound::Marimba, Sound::Harp, Sound::Drops, Sound::Soft, Sound::Retro, Sound::Hologram, Sound::None];
 const STYLES: [ModelStyle; 4] = [ModelStyle::Premium, ModelStyle::Retro, ModelStyle::Clay, ModelStyle::Hologram];
 const DURATIONS: [u32; 8] = [3, 5, 8, 10, 15, 30, 60, 0];
-
-fn rgb(v: u32) -> Color {
-    Color { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8, a: 255 }
-}
 
 impl Model {
     pub fn t(&self, english: &'static str) -> &'static str {
@@ -312,18 +281,25 @@ impl Model {
     }
 
     pub fn stage_area(&self, size: [f32; 2]) -> Option<Area> {
-        self.stage().map(|h| [SIDE + 24.0, TOP, size[0] - SIDE - 48.0, h])
+        // In a low window the page needs its room too.
+        self.stage().map(|h| [SIDE + 24.0, TOP, size[0] - SIDE - 48.0, h.min((size[1] - TOP) * 0.5)])
     }
 
-    fn page_name(&self, page: Page) -> (&'static str, &'static str) {
+    /// Where the buttons for the preview are.
+    pub fn stage_buttons(&self, stage: Area) -> Area {
+        buttons(stage, (self.settings.position, self.settings.own_position), if self.detail.is_some() { 44.0 } else { 268.0 })
+    }
+
+    /// Its sign, the colour of the sign's ground, and its name.
+    fn page_name(&self, page: Page) -> (&'static str, u32, &'static str) {
         match page {
-            Page::Card => ("\u{e790}", self.t("Appearance")),
-            Page::Place => ("\u{e7f4}", self.t("Position")),
-            Page::Sounds => ("\u{e767}", self.t("Sounds")),
-            Page::Kinds => ("\u{e772}", self.t("Device types")),
-            Page::Devices => ("\u{e702}", self.t("My devices")),
-            Page::General => ("\u{e713}", self.t("General")),
-            Page::Log => ("\u{e8a5}", self.t("Log")),
+            Page::Card => ("\u{e790}", 0x8a63e8, self.t("Appearance")),
+            Page::Place => ("\u{e7f4}", 0x2f7fe6, self.t("Position")),
+            Page::Sounds => ("\u{e767}", 0xe0527a, self.t("Sounds")),
+            Page::Kinds => ("\u{e772}", 0xe07a2c, self.t("Device types")),
+            Page::Devices => ("\u{e702}", 0x1f9fb8, self.t("My devices")),
+            Page::General => ("\u{e713}", 0x74777f, self.t("General")),
+            Page::Log => ("\u{e8a5}", 0x3a9a5c, self.t("Log")),
         }
     }
 }
@@ -372,14 +348,17 @@ pub fn window(ui: &mut Ui, m: &mut Model, size: [f32; 2], stage: impl FnOnce(&mu
     });
 }
 
+/// The desktop in the introduction.
+const SCENE: [f32; 2] = [430.0, 196.0];
+
 /// The first thing anybody sees: who we are, and in which language.
 fn introduction(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
     let c = ui.colors;
-    let (logo, words) = (id("logo"), id("words"));
+    let (logo, words, guest) = (id("logo"), id("words"), id("guest"));
     if std::mem::take(&mut m.begins) {
         // Both begin at nothing.
-        for i in [logo, words] {
-            ui.anim(i, 0.0, 0.5);
+        for (i, response) in [(logo, 0.5), (words, 0.9), (guest, 1.5)] {
+            ui.anim(i, 0.0, response);
         }
         ui.again = true;
         ui.focus = Some(ui.button_id("begin"));
@@ -390,13 +369,22 @@ fn introduction(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
     let wide = (190.0 * columns as f32).min(size[0] - 96.0);
     let tile = 50.0 * ui.text_scale.max(1.0);
     let rows = langs.len().div_ceil(columns) as f32;
-    let whole = 330.0 + rows * (tile + 10.0);
+    let whole = 198.0 + SCENE[1] + 18.0 + rows * (tile + 10.0);
     ui.scrolling([0.0, 0.0, size[0], size[1]], |ui| {
         let middle = ui.x + ui.w / 2.0;
         ui.y += ((size[1] - whole) / 2.0 - 8.0).max(12.0);
-        let big = 116.0 * (0.7 + 0.3 * here[0]);
-        ui.logo([middle - big / 2.0, ui.y + 58.0 - big / 2.0, big, big], here[0]);
-        ui.y += 132.0;
+        // What it does, in one picture: the logo on a desktop, and then a notification comes in.
+        let scene = Screen::new([middle - SCENE[0] / 2.0, ui.y, SCENE[0], SCENE[1]], 16.0);
+        ui.desktop(&scene, 24.0, here[0]);
+        let big = 92.0 * (0.7 + 0.3 * here[0]);
+        ui.logo([middle - big / 2.0, ui.y + 76.0 - big / 2.0, big, big], here[0]);
+        let late = ((ui.anim(guest, 1.0, 1.5) - 0.45) / 0.55).clamp(0.0, 1.0);
+        if late > 0.0 {
+            let light = m.look.theme == crate::look::Theme::Light;
+            let card = [scene.a[0] + SCENE[0] - 136.0, ui.y + SCENE[1] - 24.0 - 50.0 + (1.0 - late) * 80.0, 124.0, 42.0];
+            ui.clipped([scene.a[0], scene.a[1], SCENE[0], SCENE[1] - 24.0], |ui| ui.small_card(&scene, card, CardStyle::Glass, light, model_of(Kind::Buds, ModelStyle::Premium)));
+        }
+        ui.y += SCENE[1] + 18.0;
         let rise = 10.0 * (1.0 - here[1]);
         let (strong, soft) = (between(c.ground, c.text, here[1]), between(c.ground, c.soft, here[1]));
         let (x, w) = (ui.x, ui.w);
@@ -427,7 +415,6 @@ fn introduction(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
             (m.settings.welcomed, m.welcome, m.replay, m.dirty) = (true, true, true, true);
             ui.focus = None;
             ui.rewind();
-            ui.forget_logo();
             ui.again = true;
         }
         ui.y += b[1] + 12.0;
@@ -442,7 +429,7 @@ fn side(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
     let mut new = None;
     // One stop for the Tab key: the arrows go through the pages.
     let whole = id("pages");
-    let nav = [12.0, 66.0, SIDE - 24.0, h * 6.0 + 20.0];
+    let nav = [12.0, 66.0, SIDE - 24.0];
     let at = Page::ALL.iter().position(|p| *p == m.page).unwrap_or(0);
     let slide = ui.anim(id("page mark"), at as f32, 0.28);
     ui.fill([nav[0], nav[1] + slide * (h + 4.0), nav[2], h], 9.0, c.control, 1.0);
@@ -453,9 +440,9 @@ fn side(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
         if t.over && i != at {
             ui.fill(a, 9.0, c.control, if t.held { 0.9 } else { 0.5 });
         }
-        let (glyph, name) = m.page_name(*page);
-        ui.label(glyph, Type::sign(17), [a[0] + 10.0, a[1], 24.0, h], if i == at { c.accent } else { c.text });
-        ui.label(name, BODY, [a[0] + 44.0, a[1], a[2] - 50.0, h], c.text);
+        let (glyph, color, name) = m.page_name(*page);
+        ui.badge(glyph, color, [a[0] + 10.0, a[1] + h / 2.0 - 12.5, 25.0, 25.0]);
+        ui.label(name, if i == at { STRONG } else { BODY }, [a[0] + 46.0, a[1], a[2] - 50.0, h], c.text);
         // Choosing a page answers to the press itself.
         if t.held && ui.pressed() {
             new = Some(*page);
@@ -465,7 +452,7 @@ fn side(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
     let t = ui.touch(whole, [nav[0], nav[1] + at as f32 * (h + 4.0), nav[2], h], true);
     ui.ring(t.focused, [nav[0], nav[1] + at as f32 * (h + 4.0), nav[2], h], 9.0);
     if let Some(way) = ui.arrow(t.focused) {
-        new = Some(Page::ALL[(at as i32 + way).rem_euclid(6) as usize]);
+        new = Some(Page::ALL[(at as i32 + way).rem_euclid(Page::ALL.len() as i32) as usize]);
     }
     if let Some(page) = new {
         m.go(page);
@@ -492,40 +479,51 @@ fn header(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
     let name = match &m.detail {
         Some(Detail::Kind(k)) => m.lang.kind(*k).to_string(),
         Some(Detail::Device(key)) => m.name(&m.device(key)),
-        None => m.page_name(m.page).1.into(),
+        None => m.page_name(m.page).2.into(),
     };
     let show = m.t("Show it on the screen");
     let button = m.stage().map(|_| ui.button_size(show));
     let room = size[0] - x - 24.0 - button.map_or(0.0, |b| b[0] + 16.0);
     ui.label(&name, TITLE, [x, 22.0, room, 44.0], c.text);
     if let Some(b) = button
-        && ui.button("show", show, [size[0] - 24.0 - b[0], 44.0 - b[1] / 2.0, b[0], b[1]], false)
+        && ui.button("show", show, [size[0] - 24.0 - b[0], 44.0 - b[1] / 2.0, b[0], b[1]], true)
     {
         let (kind, key) = m.subject();
         m.ask = Some(Ask::Demo(kind, key));
     }
 }
 
-/// The arrows that go through the devices of the preview.
+/// The buttons on the desktop of the preview: which device is shown, and once more. A click on the desktop plays it again too.
 fn around_stage(ui: &mut Ui, m: &mut Model, a: Area) {
     let white = rgb(0xffffff);
-    let middle = [a[0] + 56.0, a[1], a[2] - 112.0, a[3]];
-    if ui.touch(id("replay"), middle, false).clicked {
-        m.replay = true;
-    }
-    if m.detail.is_some() {
-        return;
-    }
-    for (glyph, x, way) in [("\u{e76b}", a[0] + 12.0, -1), ("\u{e76c}", a[0] + a[2] - 46.0, 1)] {
-        let b = [x, a[1] + a[3] / 2.0 - 17.0, 34.0, 34.0];
-        let t = ui.touch(id(("stage", way)), b, true);
-        ui.fill(b, 17.0, white, if t.held { 0.42 } else if t.over { 0.32 } else { 0.2 });
-        ui.label(glyph, Type::sign(13), b, white);
-        ui.ring(t.focused, b, 17.0);
-        if t.clicked {
+    let b = m.stage_buttons(a);
+    ui.fill(b, 18.0, rgb(0x14161f), 0.72);
+    ui.outline([b[0] + 0.5, b[1] + 0.5, b[2] - 1.0, b[3] - 1.0], 17.5, 1.0, white, 0.18);
+    let press = |ui: &mut Ui, key: &str, glyph: &str, x: f32| {
+        let r = [x, b[1] + 3.0, 30.0, 30.0];
+        let t = ui.touch(id(("stage", key)), r, true);
+        ui.fill(r, 15.0, white, if t.held { 0.38 } else if t.over { 0.24 } else { 0.0 });
+        ui.label(glyph, Type::sign(13), r, white);
+        ui.ring(t.focused, r, 15.0);
+        t.clicked
+    };
+    if m.detail.is_none() {
+        let mut way = 0;
+        if press(ui, "before", "\u{e76b}", b[0] + 3.0) {
+            way = -1;
+        }
+        let name = m.lang.kind(m.shown);
+        ui.label(name, STRONG.centered(), [b[0] + 36.0, b[1], b[2] - 106.0, b[3]], white);
+        if press(ui, "after", "\u{e76c}", b[0] + b[2] - 67.0) {
+            way = 1;
+        }
+        if way != 0 {
             let at = Kind::ALL.iter().position(|k| *k == m.shown).unwrap_or(0) as i32;
             (m.shown, m.replay) = (Kind::ALL[(at + way).rem_euclid(Kind::ALL.len() as i32) as usize], true);
         }
+    }
+    if press(ui, "again", "\u{e72c}", if m.detail.is_some() { b[0] + 7.0 } else { b[0] + b[2] - 34.0 }) | ui.touch(id("replay"), a, false).clicked {
+        m.replay = true;
     }
 }
 
@@ -544,37 +542,19 @@ fn card(ui: &mut Ui, m: &mut Model) {
             }
         });
     }
+    let light = m.look.theme == crate::look::Theme::Light;
     ui.group(m.t("Background"), |ui| {
         const ALL: [CardStyle; 6] = [CardStyle::Auto, CardStyle::Glass, CardStyle::Light, CardStyle::Dark, CardStyle::Black, CardStyle::None];
         let names = [m.t("Automatic"), m.t("Glass"), m.t("Light"), m.t("Dark"), m.t("Black"), m.t("None")];
         ui.row(m.t("The notification's background"), m.t("Automatic follows the theme of rustyfiles or Windows."), [0.0; 2]);
         let at = ALL.iter().position(|s| *s == m.settings.card_style);
-        let auto = if m.look.theme == crate::look::Theme::Light { 0xffffff } else { 0x1c1c20 };
-        let new = ui.tiles("card style", 6, 6, 86.0, at, |ui, i, a| {
-            let s = [a[0] + a[2] / 2.0 - 25.0, a[1] + 16.0, 50.0, 30.0];
-            let c = ui.colors;
-            match ALL[i] {
-                CardStyle::Auto => ui.fill(s, 9.0, rgb(auto), 1.0),
-                CardStyle::Glass => {
-                    ui.fill(s, 9.0, rgb(0x8fb4ff), 0.45);
-                    ui.fill([s[0] + 4.0, s[1] + 3.0, s[2] - 8.0, 8.0], 4.0, rgb(0xffffff), 0.35);
-                }
-                CardStyle::Light => ui.fill(s, 9.0, rgb(0xffffff), 1.0),
-                CardStyle::Dark => ui.fill(s, 9.0, rgb(0x2c2c32), 1.0),
-                CardStyle::Black => ui.fill(s, 9.0, rgb(0), 1.0),
-                CardStyle::None => {}
-            }
-            ui.outline(s, 9.0, 1.0, c.text, 0.25);
-            ui.dot(s[0] + 14.0, s[1] + 15.0, 6.0, c.accent, 1.0);
-            let ink = match ALL[i] {
-                CardStyle::Light => rgb(0x1b1b1f),
-                CardStyle::Auto if auto == 0xffffff => rgb(0x1b1b1f),
-                CardStyle::None => c.text,
-                _ => rgb(0xffffff),
-            };
-            ui.fill([s[0] + 26.0, s[1] + 10.0, 16.0, 3.0], 1.5, ink, 0.9);
-            ui.fill([s[0] + 26.0, s[1] + 17.0, 11.0, 3.0], 1.5, ink, 0.5);
-            ui.label(names[i], SMALL.centered(), [a[0] + 2.0, a[1] + 54.0, a[2] - 4.0, 22.0], c.text);
+        let model = model_of(m.shown, m.settings.model_style);
+        let new = ui.tiles("card style", 6, 3, 112.0, at, |ui, i, a| {
+            let s = Screen::new([a[0] + 7.0, a[1] + 7.0, a[2] - 14.0, a[3] - 38.0], 8.0);
+            ui.desktop(&s, 0.0, 0.0);
+            let (w, h) = (146.0, 50.0);
+            ui.small_card(&s, [s.a[0] + (s.a[2] - w) / 2.0, s.a[1] + (s.a[3] - h) / 2.0, w, h], ALL[i], light, model);
+            ui.label(names[i], STRONG.centered(), [a[0] + 2.0, a[1] + a[3] - 28.0, a[2] - 4.0, 22.0], ui.colors.text);
         });
         if let Some(i) = new {
             m.settings.card_style = ALL[i];
@@ -586,10 +566,11 @@ fn card(ui: &mut Ui, m: &mut Model) {
         let at = STYLES.iter().position(|s| *s == m.settings.model_style);
         let about = [m.t("Real materials"), m.t("Like an old console"), m.t("Soft and matte"), m.t("Lines of light")];
         let names = style_names(m);
-        let new = ui.tiles("model style", 4, 4, 58.0, at, |ui, i, a| {
+        let new = ui.tiles("model style", 4, 4, 144.0, at, |ui, i, a| {
             let c = ui.colors;
-            ui.label(names[i], STRONG.centered(), [a[0], a[1] + 9.0, a[2], 20.0], c.text);
-            ui.label(about[i], SMALL.centered(), [a[0] + 4.0, a[1] + 29.0, a[2] - 8.0, 20.0], c.soft);
+            style_picture(ui, STYLES[i], [a[0] + 7.0, a[1] + 7.0, a[2] - 14.0, 86.0]);
+            ui.label(names[i], STRONG.centered(), [a[0], a[1] + 97.0, a[2], 20.0], c.text);
+            ui.label(about[i], SMALL.centered(), [a[0] + 4.0, a[1] + 116.0, a[2] - 8.0, 20.0], c.soft);
         });
         if let Some(i) = new {
             m.settings.model_style = STYLES[i];
@@ -599,7 +580,15 @@ fn card(ui: &mut Ui, m: &mut Model) {
     ui.group(m.t("Size"), |ui| {
         let names = [m.t("Compact"), m.t("Large")];
         ui.row(m.t("Shape"), m.t("Compact is a strip; large shows the device above its name."), [0.0; 2]);
-        if let Some(i) = ui.chips("size", &names, Some((m.settings.card_size == CardSize::Large) as usize)) {
+        let model = model_of(m.shown, m.settings.model_style);
+        let new = ui.tiles("size", 2, 2, 124.0, Some((m.settings.card_size == CardSize::Large) as usize), |ui, i, a| {
+            let s = Screen::new([a[0] + 7.0, a[1] + 7.0, a[2] - 14.0, a[3] - 38.0], 8.0);
+            ui.desktop(&s, 0.0, 0.0);
+            let [w, h] = [[164.0, 56.0], [66.0, 76.0]][i];
+            ui.small_card(&s, [s.a[0] + (s.a[2] - w) / 2.0, s.a[1] + (s.a[3] - h) / 2.0, w, h], m.settings.card_style, light, model);
+            ui.label(names[i], STRONG.centered(), [a[0], a[1] + a[3] - 28.0, a[2], 22.0], ui.colors.text);
+        });
+        if let Some(i) = new {
             m.settings.card_size = [CardSize::Compact, CardSize::Large][i];
             m.changed();
         }
@@ -636,14 +625,22 @@ fn place_name(m: &Model) -> &'static str {
     }
 }
 
+/// How high Windows' taskbar is on the small screen.
+const TASKBAR: f32 = 44.0;
+
 /// A small screen on which the card can be put down with the hand.
 fn pad(ui: &mut Ui, m: &mut Model, a: Area) {
     let c = ui.colors;
-    let k = ((a[3] - 14.0) / m.work[1]).min(a[2] / m.work[0]);
+    // The taskbar is below the area where notifications go.
+    let k = ((a[3] - 26.0) / (m.work[1] + TASKBAR)).min(a[2] / m.work[0]);
     let (w, h) = (m.work[0] * k, m.work[1] * k);
-    let screen = [a[0] + (a[2] - w) / 2.0, a[1] + 4.0, w, h];
-    ui.fill([screen[0] - 5.0, screen[1] - 5.0, w + 10.0, h + 10.0], 12.0, c.text, 0.75);
-    ui.fill(screen, 8.0, rgb(0x55609f), 1.0);
+    let screen = [a[0] + (a[2] - w) / 2.0, a[1] + 6.0, w, h];
+    let desk = Screen::new([screen[0], screen[1], w, h + TASKBAR * k], 7.0);
+    let below = screen[1] + desk.a[3];
+    ui.fill([a[0] + a[2] / 2.0 - 22.0, below, 44.0, 16.0], 0.0, c.text, 0.4);
+    ui.fill([a[0] + a[2] / 2.0 - 48.0, below + 14.0, 96.0, 4.0], 2.0, c.text, 0.4);
+    ui.fill([screen[0] - 6.0, screen[1] - 6.0, w + 12.0, desk.a[3] + 12.0], 12.0, rgb(0x101014), 1.0);
+    ui.desktop(&desk, TASKBAR * k, 1.0);
     let card = Layout::new(m.settings.card_size, true, m.look.text_percent as f32 / 100.0).size;
     let scale = m.settings.card_scale as f32 / 100.0;
     // Worked out by the same code as the real card's place, in tenths of a logical pixel.
@@ -691,17 +688,11 @@ fn pad(ui: &mut Ui, m: &mut Model, a: Area) {
     }
     let grow = ui.anim(id("pad lift"), t.dragged as u8 as f32, 0.2);
     let lifted = [here[0] - grow * 1.5, here[1] - grow * 1.5, here[2] + grow * 3.0, here[3] + grow * 3.0];
-    ui.fill([lifted[0], lifted[1] + 2.0 + 2.0 * grow, lifted[2], lifted[3]], 6.0, rgb(0), 0.28);
-    ui.fill(lifted, 6.0, rgb(0x1c1c20), 1.0);
-    let r = lifted[3].min(lifted[2]) * 0.26;
-    ui.dot(lifted[0] + r + 6.0, lifted[1] + lifted[3] / 2.0, r, c.accent, 1.0);
-    let x = lifted[0] + 2.0 * r + 12.0;
-    let room = (lifted[0] + lifted[2] - x - 7.0).max(4.0);
-    ui.fill([x, lifted[1] + lifted[3] / 2.0 - 4.5, room, 3.0], 1.5, rgb(0xffffff), 0.9);
-    ui.fill([x, lifted[1] + lifted[3] / 2.0 + 2.0, room * 0.6, 2.5], 1.2, rgb(0xffffff), 0.5);
+    ui.fill([lifted[0], lifted[1] + 1.0 + 3.0 * grow, lifted[2], lifted[3]], 9.0, rgb(0), 0.12 + 0.16 * grow);
+    ui.small_card(&desk, lifted, m.settings.card_style, m.look.theme == crate::look::Theme::Light, model_of(m.shown, m.settings.model_style));
     ui.ring(t.focused, lifted, 6.0);
     if let Some((dx, dy)) = ui.arrows(t.focused) {
-        let i = PLACES.iter().position(|p| *p == m.settings.position).unwrap_or(4) as i32;
+        let i = PLACES.iter().position(|p| *p == m.settings.position).unwrap_or(5) as i32;
         let (col, row) = ((i % 3 + dx).clamp(0, 2), (i / 3 + dy).clamp(0, 1));
         (m.settings.position, m.dirty) = (PLACES[(row * 3 + col) as usize], true);
     }
@@ -713,12 +704,31 @@ fn position(ui: &mut Ui, m: &mut Model) {
         let place = m.t("Place it on the real screen");
         let size = ui.button_size(place);
         let a = ui.row(place_name(m), m.t("Where notifications appear now."), size);
-        if ui.button("place", place, a, true) {
+        if ui.button("place", place, a, false) {
             m.ask = Some(Ask::Place);
         }
         ui.row(m.t("With more than one monitor"), m.t("Which one shows the notification."), [0.0; 2]);
         let names = [m.t("The main one"), m.t("The one with the mouse")];
-        if let Some(i) = ui.chips("monitor", &names, Some((m.settings.monitor == MonitorChoice::Cursor) as usize)) {
+        let (style, light) = (m.settings.card_style, m.look.theme == crate::look::Theme::Light);
+        let new = ui.tiles("monitor", 2, 2, 116.0, Some((m.settings.monitor == MonitorChoice::Cursor) as usize), |ui, i, a| {
+            // Two monitors; the mouse is on the second one.
+            for k in 0..2 {
+                let s = Screen::new([a[0] + a[2] / 2.0 + if k == 0 { -108.0 } else { 8.0 }, a[1] + 12.0, 100.0, 58.0], 5.0);
+                let c = ui.colors.text;
+                ui.fill([s.a[0] + 42.0, s.a[1] + 58.0, 16.0, 8.0], 0.0, c, 0.45);
+                ui.fill([s.a[0] + 32.0, s.a[1] + 65.0, 36.0, 3.0], 1.5, c, 0.45);
+                ui.fill([s.a[0] - 3.0, s.a[1] - 3.0, 106.0, 64.0], 7.0, rgb(0x101014), 1.0);
+                ui.desktop(&s, 7.0, 0.0);
+                if k == 1 {
+                    ui.label("\u{e962}", Type::sign(15), [s.a[0] + 10.0, s.a[1] + 8.0, 20.0, 20.0], rgb(0xffffff));
+                }
+                if k == i {
+                    ui.small_card(&s, [s.a[0] + 45.0, s.a[1] + 30.0, 52.0, 18.0], style, light, model_of(Kind::Buds, ModelStyle::Premium));
+                }
+            }
+            ui.label(names[i], STRONG.centered(), [a[0], a[1] + 86.0, a[2], 22.0], ui.colors.text);
+        });
+        if let Some(i) = new {
             (m.settings.monitor, m.dirty) = ([MonitorChoice::Primary, MonitorChoice::Cursor][i], true);
         }
     });
@@ -726,6 +736,7 @@ fn position(ui: &mut Ui, m: &mut Model) {
 
 fn sounds(ui: &mut Ui, m: &mut Model) {
     ui.group("", |ui| {
+        ui.mark("\u{e767}", 0xe0527a);
         if ui.toggle("sound", m.t("Sound"), m.t("A short sound with each notification."), m.settings.sound) {
             (m.settings.sound, m.dirty) = (!m.settings.sound, true);
         }
@@ -785,11 +796,16 @@ fn gallery(ui: &mut Ui, m: &mut Model, leaving: bool, now: Option<Sound>, like: 
         let first = like.is_some() as usize;
         let at = now.and_then(|n| SOUNDS.iter().position(|s| *s == n)).map(|i| i + first).or(like.map(|_| 0));
         let names: Vec<&str> = like.into_iter().chain(SOUNDS.iter().map(|s| sound_name(m, *s))).collect();
-        let new = ui.tiles(if leaving { "sound out" } else { "sound in" }, names.len(), 4, 46.0, at, |ui, i, a| {
+        let new = ui.tiles(if leaving { "sound out" } else { "sound in" }, names.len(), 4, 58.0, at, |ui, i, a| {
             let c = ui.colors;
             let glyph = if like.is_some() && i == 0 { "\u{e8ab}" } else if i == names.len() - 1 { "\u{e74f}" } else { "\u{e768}" };
             ui.label(glyph, Type::sign(14), [a[0] + 10.0, a[1], 20.0, a[3]], if at == Some(i) { c.accent } else { c.soft });
-            ui.label(names[i], BODY, [a[0] + 38.0, a[1], a[2] - 44.0, a[3]], c.text);
+            let shape = i.checked_sub(first).and_then(|i| sound::shape(SOUNDS[i], leaving));
+            ui.label(names[i], BODY, [a[0] + 38.0, a[1] + 4.0, a[2] - 44.0, if shape.is_some() { 28.0 } else { a[3] - 8.0 }], c.text);
+            for (k, v) in shape.into_iter().flatten().enumerate() {
+                let h = 2.5 + *v as f32 / 100.0 * 17.0;
+                ui.fill([a[0] + 38.0 + k as f32 * 5.0, a[1] + 41.0 - h / 2.0, 3.0, h], 1.5, if at == Some(i) { c.accent } else { c.text }, if at == Some(i) { 1.0 } else { 0.35 });
+            }
         });
         if let Some(i) = new {
             let sound = (i >= first).then(|| SOUNDS[i - first]);
@@ -805,24 +821,45 @@ fn style_names(m: &Model) -> [&'static str; 4] {
     [m.t("Premium"), m.t("Retro"), m.t("Clay"), m.t("Hologram")]
 }
 
+/// The gamepad in one of the styles, on a dark ground in every theme: lines of light are not seen on white.
+fn style_picture(ui: &mut Ui, style: ModelStyle, a: Area) {
+    ui.fill(a, 8.0, rgb(0x23263a), 1.0);
+    ui.device(model_of(Kind::Gamepad, style), a, 1.0);
+}
+
 fn kinds(ui: &mut Ui, m: &mut Model) {
     ui.paragraph(m.t("Give each type its own style, color and sounds, or turn its notifications off. Click one to open it."));
-    let mut open = None;
-    ui.group("", |ui| {
-        ui.block(0.0);
-        for (i, kind) in Kind::ALL.iter().enumerate() {
-            let c = m.settings.kinds.get(kind.id());
-            let about = match c {
-                Some(c) if c.show == Some(false) => m.t("Without notifications"),
-                Some(_) => m.t("Customized"),
-                None => m.t("As for all"),
-            };
-            if list_row(ui, ("kind", i), sign(*kind), m.lang.kind(*kind), about, c.is_some(), None).0 {
-                open = Some(*kind);
-            }
+    const COLUMNS: usize = 4;
+    const GAP: f32 = 12.0;
+    let (w, line) = ((ui.w - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32, 20.0 * ui.text_scale.max(1.0));
+    let h = 90.0 + 2.0 * line;
+    let (mut open, top) = (None, ui.y);
+    for (i, kind) in Kind::ALL.iter().enumerate() {
+        let a = [ui.x + (i % COLUMNS) as f32 * (w + GAP), top + (i / COLUMNS) as f32 * (h + GAP), w, h];
+        let own = m.settings.kinds.get(kind.id());
+        let off = own.is_some_and(|c| c.show == Some(false));
+        let about = match own {
+            Some(_) if off => m.t("Without notifications"),
+            Some(_) => m.t("Customized"),
+            None => m.t("As for all"),
+        };
+        let (one, c) = (id(("kind", i)), ui.colors);
+        let t = ui.touch(one, a, true);
+        let (over, press) = (ui.anim(id((one, 0)), t.over as u8 as f32, 0.2), ui.anim(id((one, 1)), t.held as u8 as f32, 0.12));
+        let b = [a[0] + 2.0 * press, a[1] + 2.0 * press, w - 4.0 * press, h - 4.0 * press];
+        ui.fill(b, 14.0, c.card, 1.0);
+        ui.fill(b, 14.0, c.control, 0.8 * over);
+        // It comes a little nearer under the mouse.
+        let near = 4.0 * over;
+        ui.device(model_of(*kind, ModelStyle::Premium), [b[0], b[1] + 6.0 - near, b[2], 78.0 + near], if off { 0.35 } else { 1.0 });
+        ui.label(m.lang.kind(*kind), STRONG.centered(), [b[0] + 6.0, b[1] + 84.0, b[2] - 12.0, line], c.text);
+        ui.label(about, SMALL.centered(), [b[0] + 6.0, b[1] + 83.0 + line, b[2] - 12.0, line], if own.is_some() { c.accent } else { c.soft });
+        ui.ring(t.focused, b, 14.0);
+        if t.clicked {
+            open = Some(*kind);
         }
-        ui.y += 8.0;
-    });
+    }
+    ui.y = top + Kind::ALL.len().div_ceil(COLUMNS) as f32 * (h + GAP) + 8.0;
     if let Some(k) = open {
         m.open(Detail::Kind(k));
         ui.rewind();
@@ -830,8 +867,8 @@ fn kinds(ui: &mut Ui, m: &mut Model) {
 }
 
 /// Whether it was opened, and whether its switch, if it has one, was used.
-fn list_row(ui: &mut Ui, key: (&str, usize), glyph: &str, name: &str, about: &str, lit: bool, on: Option<bool>) -> (bool, bool) {
-    let h = 50.0 * ui.text_scale.max(1.0);
+fn list_row(ui: &mut Ui, key: (&str, usize), kind: Kind, name: &str, about: &str, lit: bool, on: Option<bool>) -> (bool, bool) {
+    let h = 60.0 * ui.text_scale.max(1.0);
     let a = [ui.x + 8.0, ui.y, ui.w - 16.0, h];
     let c = ui.colors;
     let one = id(("row", key));
@@ -839,9 +876,9 @@ fn list_row(ui: &mut Ui, key: (&str, usize), glyph: &str, name: &str, about: &st
     let t = ui.touch(one, [a[0], a[1], a[2] - beside, h], true);
     let over = ui.anim(id((one, 0)), if t.held { 1.0 } else if t.over { 0.6 } else { 0.0 }, 0.15);
     ui.fill(a, 10.0, c.control, over);
-    ui.label(glyph, Type::sign(20), [a[0] + 10.0, a[1], 28.0, h], if lit { c.accent } else { c.text });
+    ui.device(model_of(kind, ModelStyle::Premium), [a[0] + 4.0, a[1] + 4.0, 52.0, h - 8.0], if on == Some(false) { 0.4 } else { 1.0 });
     let right = ui.measure(about, SMALL, 300.0)[0].ceil() + 4.0;
-    ui.label(name, STRONG, [a[0] + 52.0, a[1], a[2] - 52.0 - right - 44.0 - beside, h], c.text);
+    ui.label(name, STRONG, [a[0] + 66.0, a[1], a[2] - 66.0 - right - 44.0 - beside, h], c.text);
     ui.label(about, SMALL, [a[0] + a[2] - right - 34.0 - beside, a[1], right, h], if lit { c.text } else { c.soft });
     ui.label("\u{e76c}", Type::sign(11), [a[0] + a[2] - 28.0 - beside, a[1], 18.0, h], c.soft);
     ui.ring(t.focused, a, 10.0);
@@ -886,7 +923,7 @@ fn devices(ui: &mut Ui, m: &mut Model) {
                     _ => m.lang.kind(m.kind(d)).into(),
                 };
                 let name = twins.get(&d.key).map_or_else(|| m.name(d), |i| format!("{} ({i})", m.name(d)));
-                let (opened, switched) = list_row(ui, (if connected { "here" } else { "away" }, i), sign(m.kind(d)), &name, &about, own.is_some(), Some(on));
+                let (opened, switched) = list_row(ui, (if connected { "here" } else { "away" }, i), m.kind(d), &name, &about, own.is_some(), Some(on));
                 if opened {
                     open = Some(d.key.clone());
                 }
@@ -960,7 +997,13 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
         ui.row(m.t("Style"), "", [0.0; 2]);
         let names: Vec<&str> = [like].into_iter().chain(style_names(m)).collect();
         let at = choice.model_style.and_then(|s| STYLES.iter().position(|x| *x == s)).map_or(0, |i| i + 1);
-        if let Some(i) = ui.chips("style", &names, Some(at)) {
+        let general = if matches!(d, Detail::Kind(_)) { m.settings.model_style } else { m.settings.chosen(kind.id(), None).model_style };
+        let new_style = ui.tiles("style", 5, 5, 104.0, Some(at), |ui, i, a| {
+            let style = i.checked_sub(1).map_or(general, |i| STYLES[i]);
+            style_picture(ui, style, [a[0] + 6.0, a[1] + 6.0, a[2] - 12.0, 66.0]);
+            ui.label(names[i], SMALL.centered(), [a[0] + 2.0, a[1] + 75.0, a[2] - 4.0, 22.0], ui.colors.text);
+        });
+        if let Some(i) = new_style {
             new.model_style = i.checked_sub(1).map(|i| STYLES[i]);
         }
         let names = [m.t("Its own"), m.t("Graphite"), m.t("Silver"), m.t("Blue"), m.t("Coral"), m.t("Green"), m.t("Lilac"), m.t("Sand")];
@@ -1101,15 +1144,21 @@ fn naps(ui: &mut Ui, m: &mut Model) {
 
 fn general(ui: &mut Ui, m: &mut Model) {
     ui.group("", |ui| {
+        ui.mark("\u{e7e8}", 0x3a9a5c);
         if ui.toggle("startup", m.t("Start with Windows"), m.t("RustyPop opens by itself when you sign in."), m.autostart) {
             let done = if m.autostart { autostart::remove(autostart::name()) } else { autostart::add(autostart::name()).inspect_err(|e| log::error!("the startup entry cannot be written: {e}")).is_ok() };
             if done {
                 m.autostart = !m.autostart;
             }
         }
+        ui.mark("\u{e70d}", 0x2f7fe6);
         if ui.toggle("tray", m.t("Show the icon in the system tray"), m.t("It is the small RustyPop icon in the taskbar, next to the time. Notifications keep appearing without it. To come back to these settings, open RustyPop again."), m.settings.tray_icon) {
             (m.settings.tray_icon, m.dirty, m.ask) = (!m.settings.tray_icon, true, Some(Ask::Tray));
         }
+        // The corner of the screen it is about.
+        let a = ui.block(58.0);
+        let seen = ui.anim(id("tray seen"), m.settings.tray_icon as u8 as f32, 0.35).clamp(0.0, 1.0);
+        ui.desktop(&Screen::new(a, 10.0), 32.0, seen);
         // Without the icon there is no menu to end it from.
         if !m.settings.tray_icon {
             let quit = m.t("Quit");
@@ -1138,17 +1187,35 @@ fn general(ui: &mut Ui, m: &mut Model) {
             (m.t("Always"), m.t("It tells you everything: each connection and each disconnection, also of what only slept. Every notification is shown to its end, one after the other. Only right after starting or waking up the PC it is silent.")),
             (m.t("Like Windows"), m.t("It tells you everything too, but at the very moment Windows says it, also on waking up. A new notification cuts off the one on the screen. A device with a bad connection may tell you a lot.")),
         ];
-        if let Some(i) = ui.ways("notify", &ways, ALL.iter().position(|n| *n == m.settings.notify)) {
+        // The same four moments for each, so that the difference is seen at once.
+        let moments = [(Kind::Usb, m.t("One connects")), (Kind::Mouse, m.t("A mouse wakes up")), (Kind::Headset, m.t("One disconnects")), (Kind::Monitor, m.t("The PC wakes up"))];
+        let told = [[true, false, m.settings.card_on_disconnect, false], [true, true, true, false], [true; 4]];
+        let line = 18.0 * ui.text_scale.max(1.0);
+        let new = ui.ways("notify", &ways, ALL.iter().position(|n| *n == m.settings.notify), 52.0 + line, |ui, i, a| {
+            let w = a[2] / 4.0;
+            for (k, (kind, name)) in moments.iter().enumerate() {
+                let (x, on) = (a[0] + k as f32 * w, told[i][k]);
+                let c = ui.colors;
+                ui.device(model_of(*kind, ModelStyle::Premium), [x + w / 2.0 - 25.0, a[1], 50.0, 50.0], if on { 1.0 } else { 0.35 });
+                ui.bell(x + w / 2.0 + 21.0, a[1] + 39.0, on);
+                ui.label(name, SMALL.centered(), [x + 2.0, a[1] + 52.0, w - 4.0, line], if on { c.text } else { c.soft });
+            }
+        });
+        if let Some(i) = new {
             (m.settings.notify, m.dirty, m.ask) = (ALL[i], true, Some(Ask::Nap));
             ui.again = true;
         }
     });
     let always = m.settings.notify != Notify::Smart;
     ui.group(m.t("Also tell me"), |ui| {
+        ui.mark("\u{e851}", 0xe07a2c);
         if ui.toggle("low", m.t("When a battery runs low"), m.t("Once, at 20 %. Only for devices that tell Windows how full they are."), m.settings.low_battery_alert) {
             (m.settings.low_battery_alert, m.dirty) = (!m.settings.low_battery_alert, true);
         }
         // The others do so anyway.
+        if !always {
+            ui.mark("\u{e8cd}", 0xd2504a);
+        }
         if !always && ui.toggle("leaves", m.t("When a device disconnects"), m.t("Mice, keyboards and pens that go to sleep are never told."), m.settings.card_on_disconnect) {
             (m.settings.card_on_disconnect, m.dirty) = (!m.settings.card_on_disconnect, true);
         }

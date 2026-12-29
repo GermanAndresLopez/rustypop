@@ -2,13 +2,14 @@
 
 use std::path::Path;
 
-use windows::Win32::Foundation::GENERIC_WRITE;
+use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA, IWICImagingFactory, WICBitmapEncoderNoCache,
+    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache,
+    WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand, WICRect,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
 use windows::core::{HSTRING, Result};
@@ -75,6 +76,42 @@ impl Canvas {
             gpu.context.Unmap(&self.staging, 0);
         }
         Ok(pixels)
+    }
+}
+
+pub enum Source<'a> {
+    File(&'a Path),
+    Bytes(&'static [u8]),
+}
+
+/// A picture as blue, green, red and alpha, premultiplied. With `cover` it is made as large as it needs to be to fill that size, and cut to it.
+pub fn read(from: Source, cover: Option<[u32; 2]>) -> Result<(Vec<u8>, [u32; 2])> {
+    // SAFETY: calls on live objects; the bytes live as long as the program, and the pixels are written within the buffer, whose length is given.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let decoder = match from {
+            Source::File(f) => wic.CreateDecoderFromFilename(&HSTRING::from(f), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?,
+            Source::Bytes(b) => {
+                let stream = wic.CreateStream()?;
+                stream.InitializeFromMemory(b)?;
+                wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?
+            }
+        };
+        let frame = decoder.GetFrame(0)?;
+        let (mut w, mut h) = (0, 0);
+        frame.GetSize(&mut w, &mut h)?;
+        let size = cover.unwrap_or([w, h]);
+        let k = (size[0] as f64 / w.max(1) as f64).max(size[1] as f64 / h.max(1) as f64);
+        let full = [(w as f64 * k).ceil() as u32, (h as f64 * k).ceil() as u32];
+        let scaler = wic.CreateBitmapScaler()?;
+        scaler.Initialize(&frame, full[0].max(size[0]), full[1].max(size[1]), WICBitmapInterpolationModeFant)?;
+        let converter = wic.CreateFormatConverter()?;
+        converter.Initialize(&scaler, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        let part = WICRect { X: (full[0].saturating_sub(size[0]) / 2) as i32, Y: (full[1].saturating_sub(size[1]) / 2) as i32, Width: size[0] as i32, Height: size[1] as i32 };
+        let mut pixels = vec![0u8; size[0] as usize * size[1] as usize * 4];
+        converter.CopyPixels(&part, size[0] * 4, &mut pixels)?;
+        Ok((pixels, size))
     }
 }
 
