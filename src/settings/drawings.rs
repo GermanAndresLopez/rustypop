@@ -52,7 +52,7 @@ pub struct Desk {
     time: String,
 }
 
-fn upload(gpu: &Gpu, pixels: &[u8], [width, height]: [u32; 2]) -> Result<ID2D1Bitmap1> {
+pub fn upload(gpu: &Gpu, pixels: &[u8], [width, height]: [u32; 2]) -> Result<ID2D1Bitmap1> {
     let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
     debug_assert_eq!(pixels.len(), (width * height * 4) as usize);
     // SAFETY: every caller gives four bytes for each pixel; they are copied.
@@ -122,10 +122,6 @@ impl Desk {
         let time = if file.is_some() { format!("{:02}:{:02}", now.wHour, now.wMinute) } else { "14:02".into() };
         Ok(Desk { picture: upload(gpu, &pixels, size)?, soft: upload(gpu, &soft, small)?, pixels, size, time })
     }
-}
-
-pub fn glass_picture(gpu: &Gpu, pixels: &[u8], size: [u32; 2]) -> Result<ID2D1Bitmap1> {
-    upload(gpu, pixels, size)
 }
 
 /// A piece of the desktop, drawn somewhere: `of` is the part of the wallpaper that is seen, from 0 to 1.

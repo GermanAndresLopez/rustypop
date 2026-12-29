@@ -147,7 +147,7 @@ pub fn make(folder: &Path) -> ExitCode {
         Ok(())
     };
     let made = std::fs::create_dir_all(folder).map_err(|e| e.to_string()).and_then(|()| {
-        logo(folder).and_then(|()| models(folder)).and_then(|()| store(folder)).map_err(|e| e.to_string())?;
+        models(folder).and_then(|()| store(folder)).map_err(|e| e.to_string())?;
         std::thread::scope(|s| {
             let threads = [(); 3].map(|()| s.spawn(one));
             threads.into_iter().try_for_each(|t| t.join().unwrap_or_else(|_| Err("a film broke off".into())))
@@ -160,10 +160,6 @@ pub fn make(folder: &Path) -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-fn logo(folder: &Path) -> Result<()> {
-    write_png(&crate::card::picture::straight(crate::logo::pixels(256)), [256, 256], &folder.join("rustypop-256.png"))
 }
 
 /// The pictures of the devices in the settings, on nothing: one of each, and the gamepad in the other styles.

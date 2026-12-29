@@ -439,7 +439,8 @@ fn introduction(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
 fn side(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
     let c = ui.colors;
     ui.fill([0.0, 0.0, SIDE, size[1]], 0.0, c.side, 1.0);
-    ui.text("RustyPop", HEAD, 24.0, 28.0, SIDE - 40.0, c.text);
+    ui.logo([22.0, 24.0, 26.0, 26.0], 1.0);
+    ui.label("RustyPop", HEAD, [58.0, 24.0, SIDE - 70.0, 26.0], c.text);
     // What the pages are about, and which one is the first of each part.
     let parts = [(0, m.t("Notification")), (4, m.t("Devices")), (6, m.t("Program"))];
     const HEADING: f32 = 30.0;

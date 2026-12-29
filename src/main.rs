@@ -14,7 +14,6 @@ mod icon;
 mod instance;
 mod lang;
 mod logging;
-mod logo;
 mod look;
 mod paths;
 mod registry;

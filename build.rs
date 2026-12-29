@@ -8,9 +8,6 @@ use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
 use windows::core::PCSTR;
 
-#[path = "src/logo.rs"]
-mod logo;
-
 fn bytes(blob: &ID3DBlob) -> &[u8] {
     // SAFETY: the blob owns that many bytes for as long as it lives.
     unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
@@ -57,23 +54,6 @@ fn resource(res: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
     res.resize(res.len().next_multiple_of(4), 0);
 }
 
-/// A picture as icons hold it: 32 bits, from the bottom to the top, with an empty mask after it.
-fn icon(size: usize) -> Vec<u8> {
-    let mut out = Vec::new();
-    for v in [40, size as u32, size as u32 * 2, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
-        out.extend(v.to_le_bytes());
-    }
-    for row in logo::pixels(size).chunks(size * 4).rev() {
-        for p in row.as_chunks::<4>().0 {
-            let a = p[3] as u32;
-            out.extend([0, 1, 2].map(|c| (p[c] as u32 * 255 + a / 2).checked_div(a).unwrap_or(0).min(255) as u8));
-            out.push(p[3]);
-        }
-    }
-    out.resize(out.len() + size.div_ceil(32) * 4 * size, 0);
-    out
-}
-
 /// A node of the version information: its length, the length of its value, whether that is text, the name, the value and the children.
 fn version_node(name: &str, value: &[u8], value_len: usize, text: bool, children: &[Vec<u8>]) -> Vec<u8> {
     let mut out = vec![0, 0];
@@ -96,23 +76,21 @@ fn wide(s: &str) -> Vec<u8> {
 }
 
 fn resources(out: &Path) {
-    println!("cargo:rerun-if-changed=src/logo.rs");
-    println!("cargo:rerun-if-changed=assets/rustypop-256.png");
+    println!("cargo:rerun-if-changed=assets/rustypop.ico");
     let mut res = Vec::new();
     // A file begins with an empty entry.
     for v in [0u32, 32, 0xffff, 0xffff, 0, 0, 0, 0] {
         res.extend(v.to_le_bytes());
     }
-    let mut pictures: Vec<(usize, Vec<u8>)> = [16, 20, 24, 32, 40, 48, 64].map(|s| (s, icon(s))).into();
-    // The large one is a PNG: 12 KB and not 270.
-    pictures.push((256, std::fs::read("assets/rustypop-256.png").expect("the logo is there")));
-    let mut group = [0u16, 1, pictures.len() as u16].map(u16::to_le_bytes).concat();
-    for (i, (size, data)) in pictures.iter().enumerate() {
+    // Resources hold an .ico file in parts: its pictures, and a list of them that is like the file's own but ends each entry with an id.
+    let ico = std::fs::read("assets/rustypop.ico").expect("the icon is there");
+    let count = u16::from_le_bytes([ico[4], ico[5]]);
+    let mut group = ico[..6].to_vec();
+    for (i, entry) in ico[6..].chunks(16).take(count as usize).enumerate() {
+        let word = |at: usize| u32::from_le_bytes([entry[at], entry[at + 1], entry[at + 2], entry[at + 3]]) as usize;
         let id = i as u16 + 1;
-        resource(&mut res, 3, id, data);
-        // 256 is written as 0.
-        group.extend([*size as u8, *size as u8, 0, 0, 1, 0, 32, 0]);
-        group.extend((data.len() as u32).to_le_bytes());
+        resource(&mut res, 3, id, &ico[word(12)..word(12) + word(8)]);
+        group.extend(&entry[..12]);
         group.extend(id.to_le_bytes());
     }
     resource(&mut res, 14, 1, &group);

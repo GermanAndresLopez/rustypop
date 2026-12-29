@@ -6,7 +6,7 @@ use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_RENDER_TARGET, D3D11_BIND_
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::core::Result;
 
-use super::drawings::{Desk, Screen, glass_picture};
+use super::drawings::{Desk, Screen, upload};
 use super::ui::{Ui, id, rect};
 use crate::card::anim::{FINAL, model_time, unit};
 use crate::card::gpu::{Gpu, bitmap, given};
@@ -172,7 +172,7 @@ impl Preview {
         let size = [w.max(1) as u32, h.max(1) as u32];
         let drawn = rf_glass::render_offscreen_look((&desk.pixels, desk.size[0], desk.size[1]), (x, y, size[0], size[1]), radius * k, m.pixels_per_unit * k, dark, &params, true, &[vec![]]);
         let picture = match drawn.map(|mut p| p.pop()) {
-            Ok(Some(p)) => glass_picture(gpu, &p, size).inspect_err(|e| log::warn!("the preview's glass cannot be drawn: {e}")).ok(),
+            Ok(Some(p)) => upload(gpu, &p, size).inspect_err(|e| log::warn!("the preview's glass cannot be drawn: {e}")).ok(),
             Ok(None) => None,
             Err(e) => {
                 log::warn!("the preview has no glass: {e}");

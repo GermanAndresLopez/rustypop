@@ -32,7 +32,7 @@ dibuja su propio motor sobre Direct3D 11.
 | Mientras se ve una notificación | hasta 40 MB más con el fondo de cristal y 21 MB con uno liso; cerca del 3 % del procesador y el 15 % de la gráfica integrada, hasta 60 cuadros por segundo |
 | Después de la notificación | vuelve a 5 MB: la notificación es un proceso aparte que termina |
 | Con los ajustes abiertos | hasta 44 MB más, sin gastar procesador si nada se mueve |
-| Descarga | 1 MB, un solo exe |
+| Descarga | 1,2 MB, un solo exe |
 
 <sub>Versión final en Windows 10, Intel Core i5-6200U con su gráfica integrada, memoria privada. El porcentaje es sobre todos los núcleos del procesador.</sub>
 

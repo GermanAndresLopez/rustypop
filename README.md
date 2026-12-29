@@ -32,7 +32,7 @@ program's own renderer on Direct3D 11.
 | While a notification is shown | up to 40 MB more with the glass background, 21 MB with a plain one; about 3 % of the processor and 15 % of the integrated graphics, up to 60 frames per second |
 | After the notification | back to 5 MB: the notification is a process of its own that ends |
 | While the settings are open | up to 44 MB more, no processor time when nothing moves |
-| Download | 1 MB, a single exe |
+| Download | 1.2 MB, a single exe |
 
 <sub>Release build on Windows 10, Intel Core i5-6200U with its integrated graphics, private memory. The processor's share is of all its cores.</sub>
 

@@ -6,12 +6,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use windows::Win32::Foundation::RECT;
-use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT};
+use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_PROPERTIES1, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_ROUNDED_RECT, ID2D1Bitmap1,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_ROUNDED_RECT, ID2D1Bitmap1,
     ID2D1SolidColorBrush,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_WRAP, IDWriteTextFormat, IDWriteTextLayout,
 };
@@ -19,10 +18,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_END, VK_HOME, VK_L
 use windows::core::Result;
 use windows_numerics::Vector2;
 
-use super::drawings::Desk;
+use super::drawings::{Desk, upload};
 use crate::card::Area;
 use crate::card::anim::Spring;
 use crate::card::gpu::{Gpu, has_font, text_format};
+use crate::card::picture::{self, Source};
+use crate::icon;
 use crate::look::{Color, Look, Theme};
 
 pub type Id = u64;
@@ -201,7 +202,8 @@ pub struct Ui {
     first: bool,
     scroll: Spring,
     scrolled: Option<Area>,
-    logo: Option<ID2D1Bitmap1>,
+    /// The simple one and the whole one.
+    logo: [Option<ID2D1Bitmap1>; 2],
     /// The desktop on which notifications are shown, and the pictures of the devices.
     pub desk: Option<Desk>,
     pub models: Option<ID2D1Bitmap1>,
@@ -244,7 +246,7 @@ impl Ui {
             first: true,
             scroll: Spring::new(0.0, 0.22),
             scrolled: None,
-            logo: None,
+            logo: [None, None],
             desk: None,
             models: None,
             mark: None,
@@ -687,17 +689,16 @@ impl Ui {
         id((key, "button"))
     }
 
-    /// The program's own icon, large.
+    /// The program's own icon.
     pub fn logo(&mut self, a: Area, opacity: f32) {
-        const SIZE: u32 = 232;
-        if self.logo.is_none() {
-            let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
-            let pixels = crate::logo::pixels(SIZE as usize);
-            // SAFETY: as many bytes as the size and the length of a line say; they are copied.
-            let made = unsafe { self.gpu.d2d.CreateBitmap(D2D_SIZE_U { width: SIZE, height: SIZE }, Some(pixels.as_ptr().cast()), SIZE * 4, &props) };
-            self.logo = made.inspect_err(|e| log::warn!("the logo cannot be drawn: {e}")).ok();
+        // Small, only the simple one can be recognised.
+        let which = (a[2] > 30.0) as usize;
+        if self.logo[which].is_none() {
+            let read = if which == 1 { icon::large_png().and_then(|p| picture::read(Source::Bytes(p), None)) } else { icon::simple_pixels() };
+            let made = read.and_then(|(pixels, size)| upload(&self.gpu, &pixels, size));
+            self.logo[which] = made.inspect_err(|e| log::warn!("the logo cannot be drawn: {e}")).ok();
         }
-        if let Some(b) = &self.logo {
+        if let Some(b) = &self.logo[which] {
             // SAFETY: between BeginDraw and EndDraw, a bitmap of this context.
             unsafe { self.gpu.d2d.DrawBitmap(b, Some(&rect(a)), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) };
         }
