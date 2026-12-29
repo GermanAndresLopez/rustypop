@@ -3,7 +3,7 @@ name = "rustypop"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Animated 3D connection cards for rustyfiles"
+description = "Notifications for the devices you connect to Windows, an add-on for rustyfiles"
 publish = false
 
 [dependencies]

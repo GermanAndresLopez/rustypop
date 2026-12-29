@@ -368,7 +368,7 @@ fn introduction(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
             ui.y += h + after;
         };
         line(ui, "RustyPop", TITLE, strong, 6.0);
-        line(ui, m.t("A 3D card for every device you connect."), BODY, soft, 34.0);
+        line(ui, m.t("A notification for every device you connect."), BODY, soft, 34.0);
         line(ui, m.t("Choose your language"), STRONG, strong, 12.0);
         (ui.x, ui.w) = (middle - wide / 2.0, wide);
         let at = langs.iter().position(|l| *l == m.lang);
