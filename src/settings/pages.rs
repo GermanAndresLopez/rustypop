@@ -84,6 +84,8 @@ pub struct Model {
     pub log: Vec<String>,
     /// Of those only warnings and errors.
     pub problems: bool,
+    /// The list of devices has the hidden ones too.
+    pub all_devices: bool,
     /// The name of the copy that was saved, or that it could not be.
     pub copied: Option<Result<String, ()>>,
     /// The preview shall play.
@@ -739,7 +741,7 @@ fn gallery(ui: &mut Ui, m: &mut Model, leaving: bool, now: Option<Sound>, like: 
     let mut chosen = None;
     let kind = m.subject().0;
     ui.group(title, |ui| {
-        let about = if leaving && !m.settings.card_on_disconnect {
+        let about = if leaving && !m.settings.tells_leaving() {
             m.t("Only heard if you turn on the notification for leaving devices, under General.")
         } else {
             m.t("Click one to hear it. Automatic plays chimes for earbuds and clay for the rest.")
@@ -812,7 +814,12 @@ fn list_row(ui: &mut Ui, key: (&str, usize), glyph: &str, name: &str, about: &st
 
 fn devices(ui: &mut Ui, m: &mut Model) {
     ui.paragraph(m.t("Your paired Bluetooth devices and what is plugged in now. Open one to rename it or to give it its own style and sounds."));
-    let all = m.devices();
+    let mut all = m.devices();
+    let hidden = |m: &Model, s: &Seen| !s.connected && m.settings.devices.get(&s.device.key).is_some_and(|c| c.hidden);
+    let any_hidden = all.iter().any(|s| hidden(m, s));
+    if !m.all_devices {
+        all.retain(|s| !hidden(m, s));
+    }
     let mut open = None;
     if all.is_empty() {
         ui.group("", |ui| _ = ui.row(m.t("Nothing yet"), m.t("Pair a device in Windows or plug one in, and it will show up here."), [0.0; 2]));
@@ -828,6 +835,7 @@ fn devices(ui: &mut Ui, m: &mut Model) {
             for (i, s) in some.iter().enumerate() {
                 let (d, own) = (&s.device, m.settings.devices.get(&s.device.key));
                 let about = match (d.battery, &d.volume) {
+                    _ if hidden(m, s) => m.t("Hidden").to_string(),
                     _ if own.is_some_and(|c| c.show == Some(false)) => m.t("Without notifications").to_string(),
                     (Some(b), _) => format!("{} {b} %", m.t("Battery")),
                     (_, Some(v)) => v.root.trim_end_matches('\\').into(),
@@ -839,6 +847,14 @@ fn devices(ui: &mut Ui, m: &mut Model) {
                 }
             }
             ui.y += 8.0;
+        });
+    }
+    if any_hidden {
+        ui.group("", |ui| {
+            if ui.toggle("all devices", m.t("Show the hidden ones too"), m.t("Open one of them to put it back into the list."), m.all_devices) {
+                m.all_devices = !m.all_devices;
+                ui.again = true;
+            }
         });
     }
     if let Some(key) = open {
@@ -877,6 +893,12 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
         let shown = m.settings.chosen(kind.id(), if let Detail::Device(key) = d { Some(key) } else { None }).show;
         if ui.toggle("show", m.t("Show its notifications"), m.t("When it is off, it connects without a notification and without a sound."), shown) {
             new.show = Some(!shown);
+        }
+        if let Detail::Device(key) = d
+            && (choice.hidden || !m.seen.iter().any(|s| s.connected && s.device.key == *key))
+            && ui.toggle("hidden", m.t("Hide it from the list"), m.t("For one you no longer have but Windows still remembers. Nothing is deleted, and if it connects it is shown again."), choice.hidden)
+        {
+            new.hidden = !choice.hidden;
         }
     });
     ui.group(m.t("Look"), |ui| {
@@ -1007,15 +1029,9 @@ fn nap_at(minutes: u32) -> usize {
 fn naps(ui: &mut Ui, m: &mut Model) {
     ui.row(
         m.t("They go to sleep by themselves"),
-        m.t("Mice, keyboards and pens disconnect after a while to save their battery, and come back as soon as you touch them. So that you do not get a notification each time, RustyPop only tells you when they were away for long. The same goes for any Bluetooth device that keeps losing its connection."),
+        m.t("Mice, keyboards and pens disconnect after a while to save their battery, and come back as soon as you touch them. So that you do not get a notification each time, RustyPop only tells you when they were away for long. The same goes for small Bluetooth devices whose kind is not known."),
         [0.0; 2],
     );
-    if ui.toggle("nap", m.t("Always tell me"), m.t("A notification each time they come back, even after a short sleep. Only interruptions of less than 10 seconds are left out."), m.settings.nap_always) {
-        (m.settings.nap_always, m.dirty, m.ask) = (!m.settings.nap_always, true, Some(Ask::Nap));
-    }
-    if m.settings.nap_always {
-        return;
-    }
     let now = m.settings.nap_minutes;
     let time = if now % 60 == 0 { format!("{} h", now / 60) } else { format!("{now} min") };
     let a = ui.row(m.t("Tell me if they were away for more than"), &format!("{time}. {}", m.t("If they come back sooner, no notification appears.")), [260.0, 28.0]);
@@ -1059,16 +1075,24 @@ fn general(ui: &mut Ui, m: &mut Model) {
             ui.again = true;
         }
     });
+    ui.group("", |ui| {
+        if ui.toggle("always", m.t("Always tell me"), m.t("Each time a device connects or disconnects, whichever it is and even if it is back at once. Only starting, waking up, a pause and a full screen hold it back."), m.settings.nap_always) {
+            (m.settings.nap_always, m.dirty, m.ask) = (!m.settings.nap_always, true, Some(Ask::Nap));
+        }
+    });
+    let always = m.settings.nap_always;
     ui.group(m.t("Also tell me"), |ui| {
         if ui.toggle("low", m.t("When a battery runs low"), m.t("Once, at 20 %. Only for devices that tell Windows how full they are."), m.settings.low_battery_alert) {
             (m.settings.low_battery_alert, m.dirty) = (!m.settings.low_battery_alert, true);
         }
-        let sleepers = if m.settings.nap_always { m.t("Also mice, keyboards and pens, each time they go to sleep.") } else { m.t("Mice, keyboards and pens that go to sleep are never told.") };
-        if ui.toggle("leaves", m.t("When a device disconnects"), sleepers, m.settings.card_on_disconnect) {
+        // "Always" says so already.
+        if !always && ui.toggle("leaves", m.t("When a device disconnects"), m.t("Mice, keyboards and pens that go to sleep are never told."), m.settings.card_on_disconnect) {
             (m.settings.card_on_disconnect, m.dirty) = (!m.settings.card_on_disconnect, true);
         }
     });
-    ui.group(m.t("Bluetooth mice and keyboards"), |ui| naps(ui, m));
+    if !always {
+        ui.group(m.t("Bluetooth mice and keyboards"), |ui| naps(ui, m));
+    }
     ui.group(m.t("Animation"), |ui| {
         ui.row(m.t("Frames per second"), m.t("30 spares the battery and the graphics card. Automatic uses 30 on battery and 60 when plugged in."), [0.0; 2]);
         const RATES: [FrameRate; 3] = [FrameRate::Sixty, FrameRate::Thirty, FrameRate::Auto];
@@ -1107,6 +1131,7 @@ pub mod tests {
             failed: false,
             log: vec![],
             problems: false,
+            all_devices: false,
             copied: None,
             replay: false,
             field: None,

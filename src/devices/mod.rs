@@ -30,6 +30,8 @@ const ASK_AGAIN: [Duration; 3] = [Duration::from_millis(1500), Duration::from_se
 const BATTERIES: Duration = Duration::from_secs(10 * 60);
 /// After waking up everything reconnects.
 const WAKING: Duration = Duration::from_secs(12);
+/// The log says the same thing about what was not told only once in this time: some devices blink all day.
+const SAID: Duration = Duration::from_secs(10 * 60);
 const ASLEEP: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 /// The same at the start: when the user logs in, the last devices may still be on their way.
 const STARTING: Duration = Duration::from_secs(5);
@@ -62,7 +64,7 @@ pub struct Seen {
     pub device: Device,
 }
 
-/// How many minutes a mouse or keyboard may sleep without being told of when it is back; 0: it always is.
+/// How many minutes a mouse or keyboard may sleep without being told of when it is back; 0: all that comes and goes is told.
 static NAP: AtomicU32 = AtomicU32::new(30);
 
 pub fn set_nap(minutes: u32) {
@@ -166,6 +168,7 @@ fn work(to: Sender<Message>, from: Receiver<Message>, tell: impl Fn(Vec<Event>))
     let mut asked: HashSet<String> = HashSet::new();
     let mut pad: Option<(String, u8)> = None;
     let mut next_batteries: Option<Instant> = None;
+    let mut said: HashMap<String, Instant> = HashMap::new();
     loop {
         let wake = [due, look_again.iter().min().copied(), next_batteries, tracker.due()].into_iter().flatten().min();
         let message = match wake {
@@ -244,9 +247,20 @@ fn work(to: Sender<Message>, from: Receiver<Message>, tell: impl Fn(Vec<Event>))
         let nap = NAP.load(Ordering::Relaxed);
         tracker.nap = (nap > 0).then(|| Duration::from_secs(nap as u64 * 60));
         let events = tracker.update(now, connected);
+        said.retain(|_, t| now < *t + SAID);
+        for note in tracker.notes.drain(..) {
+            said.entry(note).or_insert_with_key(|note| {
+                log::info!("{note}");
+                now
+            });
+        }
         for e in &events {
             if let Event::Left(d) = e {
                 asked.remove(&d.key);
+                log::info!("left: {}", d.kind.id());
+            }
+            if let Event::LowBattery(d) = e {
+                log::info!("low battery: {}", d.kind.id());
             }
             if let Event::Arrived(d) = e {
                 // Without names: the log is not a diary of the user's things.

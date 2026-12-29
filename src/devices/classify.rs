@@ -19,6 +19,8 @@ pub struct Facts {
     /// One of its parts is a game controller, or a pen.
     pub gamepad: bool,
     pub pen: bool,
+    /// It offers what only phones and tablets with Android do.
+    pub phone: bool,
     /// A disk that Windows does not call removable, or a fast one.
     pub fixed_disk: bool,
     pub name: Option<String>,
@@ -122,10 +124,10 @@ fn by_interfaces(f: &Facts) -> Option<Kind> {
     if f.gamepad || has("XnaComposite") || has("XboxComposite") {
         return Some(Kind::Gamepad);
     }
-    if has("Camera") || has("Image") {
+    if !f.phone && (has("Camera") || has("Image")) {
         return Some(Kind::Webcam);
     }
-    if has("WPD") {
+    if f.phone || has("WPD") {
         return Some(if f.name.as_deref().and_then(by_name) == Some(Kind::Tablet) { Kind::Tablet } else { Kind::Phone });
     }
     match (f.plays, f.records) {
@@ -156,7 +158,7 @@ fn by_name(name: &str) -> Option<Kind> {
         ("microphone", Kind::Microphone), ("micr\u{f3}fono", Kind::Microphone), ("speaker", Kind::Speaker), ("soundbar", Kind::Speaker), ("altavoz", Kind::Speaker), ("parlante", Kind::Speaker),
         ("keyboard", Kind::Keyboard), ("teclado", Kind::Keyboard), ("mouse", Kind::Mouse), ("rat\u{f3}n", Kind::Mouse), ("trackball", Kind::Mouse),
         ("controller", Kind::Gamepad), ("gamepad", Kind::Gamepad), ("joystick", Kind::Gamepad), ("webcam", Kind::Webcam), ("camera", Kind::Webcam), ("stylus", Kind::Pen),
-        ("ipad", Kind::Tablet), ("tablet", Kind::Tablet), ("galaxy tab", Kind::Tablet), ("iphone", Kind::Phone), ("smartphone", Kind::Phone), ("phone", Kind::Phone),
+        ("ipad", Kind::Tablet), ("tablet", Kind::Tablet), ("galaxy tab", Kind::Tablet), ("iphone", Kind::Phone), ("smartphone", Kind::Phone), ("phone", Kind::Phone), ("android", Kind::Phone),
         ("smartwatch", Kind::Watch), ("watch", Kind::Watch), ("ssd", Kind::Ssd), ("flash drive", Kind::Usb),
     ];
     let name = name.to_lowercase();

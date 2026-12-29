@@ -10,11 +10,10 @@ use crate::card::models::Kind;
 const BRIEF: Duration = Duration::from_secs(10);
 /// A radio may take this long to come back when the program starts; who was on its way then is no news either.
 const RADIOS: Duration = Duration::from_secs(20);
-/// Wireless mice, keyboards and pens, and small things nobody knows the kind of, switch their radio off to save power, and so may others: coming back from such a nap is no news.
+/// Wireless mice, keyboards and pens, and small things nobody knows the kind of, switch their radio off to save power: coming back
+/// from such a nap is no news.
 /// This is how long it may take when the user has chosen nothing else.
 const NAP: Duration = Duration::from_secs(30 * 60);
-/// Who has come back this often after a brief absence is taken for one that naps, whatever it is.
-const BLINKS: u32 = 3;
 /// A radio that is lost for less than this has not left: some devices drop their connection every few seconds.
 const LOST: Duration = Duration::from_millis(2500);
 /// For this long after arriving, what becomes known later is still told.
@@ -38,12 +37,11 @@ struct Known {
     told_low: bool,
     /// Since when it is not there any more.
     lost: Option<Instant>,
-    blinks: u32,
 }
 
 impl Known {
     fn naps(&self) -> bool {
-        self.device.bluetooth && (matches!(self.device.kind, Kind::Mouse | Kind::Keyboard | Kind::Pen | Kind::Generic) || self.blinks >= BLINKS)
+        self.device.bluetooth && matches!(self.device.kind, Kind::Mouse | Kind::Keyboard | Kind::Pen | Kind::Generic)
     }
 }
 
@@ -51,13 +49,16 @@ impl Known {
 struct Gone {
     at: Instant,
     naps: bool,
+    /// Its leaving was told: then its return is told too, however soon it comes.
+    told: bool,
     told_low: bool,
-    blinks: u32,
 }
 
 pub struct Tracker {
-    /// How long a nap may take. `None`: those who nap are told of like all others.
+    /// How long a nap may take. `None`: every coming and going is told, however short.
     pub nap: Option<Duration>,
+    /// What was not told and why, for the log. Without names.
+    pub notes: Vec<String>,
     here: HashMap<String, Known>,
     gone: HashMap<String, Gone>,
     /// Until then everything that comes counts as having been there.
@@ -67,7 +68,7 @@ pub struct Tracker {
 
 impl Default for Tracker {
     fn default() -> Tracker {
-        Tracker { nap: Some(NAP), here: HashMap::new(), gone: HashMap::new(), quiet_until: None, begun: None }
+        Tracker { nap: Some(NAP), notes: vec![], here: HashMap::new(), gone: HashMap::new(), quiet_until: None, begun: None }
     }
 }
 
@@ -84,7 +85,8 @@ impl Tracker {
 
     /// All that is connected now. The first time nothing is told.
     pub fn update(&mut self, now: Instant, connected: Vec<Device>) -> Vec<Event> {
-        let silent = self.begun.is_none() || self.quiet_until.is_some_and(|t| now < t);
+        let first = self.begun.is_none();
+        let silent = first || self.quiet_until.is_some_and(|t| now < t);
         let begun = *self.begun.get_or_insert(now);
         let nap = self.nap;
         // Measured now and not when they left: the user may have chosen another time meanwhile.
@@ -95,13 +97,14 @@ impl Tracker {
         for key in left {
             let Some(k) = self.here.get_mut(&key) else { continue };
             let since = *k.lost.get_or_insert(now);
-            if k.device.bluetooth && now - since < LOST {
+            if k.device.bluetooth && nap.is_some() && now - since < LOST {
                 continue;
             }
             if let Some(k) = self.here.remove(&key) {
                 let naps = k.naps();
-                self.gone.insert(key, Gone { at: since, naps, told_low: k.told_low, blinks: k.blinks });
-                if !silent && (!naps || nap.is_none()) && self.quiet_until.is_none_or(|t| since >= t) {
+                let told = !silent && (!naps || nap.is_none()) && self.quiet_until.is_none_or(|t| since >= t);
+                self.gone.insert(key, Gone { at: since, naps, told, told_low: k.told_low });
+                if told {
                     events.push(Event::Left(k.device));
                 }
             }
@@ -112,17 +115,24 @@ impl Tracker {
             match self.here.get_mut(&device.key) {
                 None => {
                     let gone = self.gone.remove(&device.key);
-                    let brief = gone.is_some();
+                    let brief = nap.is_some() && gone.as_ref().is_some_and(|g| !g.told);
+                    if first {
+                        // It was there before us.
+                    } else if silent {
+                        self.notes.push(format!("not told: {} is there, but the program or the PC has just started", device.kind.id()));
+                    } else if brief {
+                        let why = if gone.as_ref().is_some_and(|g| g.naps) { "it sleeps to save power, and the time chosen for that is not over" } else { "it was hardly away" };
+                        self.notes.push(format!("not told: {} is back, but {why}", device.kind.id()));
+                    }
                     if !silent && !brief {
                         events.push(Event::Arrived(device.clone()));
                     }
                     // A card that says how full the battery is has told it.
                     let told_low = low && !silent && !brief || gone.as_ref().is_some_and(|g| g.told_low);
-                    let blinks = gone.map_or(0, |g| g.blinks + u32::from(now - g.at < BRIEF));
-                    self.here.insert(device.key.clone(), Known { device, since: now, told_low, lost: None, blinks });
+                    self.here.insert(device.key.clone(), Known { device, since: now, told_low, lost: None });
                 }
                 Some(k) => {
-                    k.blinks += u32::from(k.lost.take().is_some());
+                    k.lost = None;
                     if device != k.device {
                         if now - k.since < FRESH {
                             events.push(Event::Updated(device.clone()));
@@ -164,13 +174,14 @@ mod tests {
     }
 
     #[test]
-    fn a_brief_absence_shows_no_second_card() {
+    fn whose_leaving_was_told_is_told_when_it_is_back() {
         let (mut t, now) = (Tracker::default(), Instant::now());
         t.update(now, vec![device("a", None)]);
-        t.update(now + s(20), vec![]);
-        assert_eq!(t.update(now + s(25), vec![device("a", None)]), []);
-        t.update(now + s(40), vec![]);
-        assert_eq!(t.update(now + s(51), vec![device("a", None)]), [Event::Arrived(device("a", None))]);
+        for (from, secs) in [(20, 1), (40, 5), (60, 11)] {
+            assert_eq!(t.update(now + s(from), vec![]), [Event::Left(device("a", None))]);
+            assert_eq!(t.update(now + s(from + secs), vec![device("a", None)]), [Event::Arrived(device("a", None))]);
+        }
+        assert!(t.notes.is_empty());
     }
 
     #[test]
@@ -182,7 +193,7 @@ mod tests {
         assert_eq!((t.update(now + s(11), vec![d.clone()]), t.due()), (vec![], None));
         t.update(now + s(20), vec![]);
         assert_eq!(t.update(now + s(23), vec![]), [Event::Left(d.clone())]);
-        assert_eq!(t.update(now + s(25), vec![d]), []);
+        assert_eq!(t.update(now + s(25), vec![d.clone()]), [Event::Arrived(d)]);
     }
 
     #[test]
@@ -208,15 +219,16 @@ mod tests {
         t.update(now, vec![d.clone()]);
         let mut away = |from: u64, secs: u64, nap: Option<u64>| {
             t.nap = nap.map(s);
-            t.update(now + s(from), vec![]);
-            let left = t.update(now + s(from + 3), vec![]);
+            let left = [t.update(now + s(from), vec![]), t.update(now + s(from + secs.min(3)), vec![])].concat();
             (left, t.update(now + s(from + secs), vec![d.clone()]))
         };
         let (came, left) = (vec![Event::Arrived(d.clone())], vec![Event::Left(d.clone())]);
         assert_eq!(away(100, 200, Some(300)), (vec![], vec![]));
         assert_eq!(away(1000, 400, Some(300)), (vec![], came.clone()));
-        assert_eq!(away(2000, 60, None), (left.clone(), came));
-        assert_eq!(away(3000, 8, None), (left, vec![]), "hardly away");
+        for (from, secs) in [(2000, 60), (3000, 8), (4000, 1)] {
+            assert_eq!(away(from, secs, None), (left.clone(), came.clone()), "always means always");
+        }
+        assert_eq!(t.notes.len(), 1, "{:?}", t.notes);
     }
 
     #[test]
@@ -229,17 +241,15 @@ mod tests {
     }
 
     #[test]
-    fn who_blinks_often_naps_too() {
+    fn earbuds_that_come_back_often_are_still_told() {
         let (mut t, now) = (Tracker::default(), Instant::now());
-        let d = Device { bluetooth: true, kind: Kind::Speaker, ..device("a", None) };
+        let d = Device { bluetooth: true, kind: Kind::Buds, ..device("a", None) };
         t.update(now, vec![d.clone()]);
-        for n in 1..=3 {
-            t.update(now + s(n * 10), vec![]);
-            t.update(now + s(n * 10 + 1), vec![d.clone()]);
+        for at in (30..200).step_by(20).map(|n| now + s(n)) {
+            t.update(at, vec![]);
+            assert_eq!(t.update(at + s(3), vec![]), [Event::Left(d.clone())]);
+            assert_eq!(t.update(at + s(6), vec![d.clone()]), [Event::Arrived(d.clone())]);
         }
-        t.update(now + s(50), vec![]);
-        assert_eq!(t.update(now + s(53), vec![]), []);
-        assert_eq!(t.update(now + s(120), vec![d]), []);
     }
 
     #[test]

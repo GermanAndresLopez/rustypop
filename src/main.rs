@@ -125,7 +125,10 @@ impl App {
             Read::Invalid => return log::warn!("look.json is not valid; the look stays as it was"),
         };
         if new != self.look {
-            log::info!("the look changed: {:?}, {:?}", new.theme, new.material);
+            // While a colour is being dragged in rustyfiles it changes many times in a second.
+            if (new.theme, new.material) != (self.look.theme, self.look.material) {
+                log::info!("the look changed: {:?}, {:?}", new.theme, new.material);
+            }
             self.look = new;
             let lang = self.lang();
             if let Some(p) = &mut self.panel {

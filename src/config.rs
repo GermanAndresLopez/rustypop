@@ -131,6 +131,9 @@ pub struct Choice {
     pub sound_in: Option<Sound>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sound_out: Option<Sound>,
+    /// Only for one device: the settings leave it out of their list while it is not connected.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,9 +160,9 @@ pub struct Settings {
     pub card_on_disconnect: bool,
     /// Tell when a connected device's battery runs low, not only when it connects.
     pub low_battery_alert: bool,
-    /// Bluetooth mice, keyboards and pens get a card each time they come back, also from a short sleep.
+    /// Every device gets a card each time it comes or goes, however short it was away: also mice that sleep.
     pub nap_always: bool,
-    /// If not: only when they were away for longer than this.
+    /// If not: mice, keyboards and pens that sleep get one only when they were away for longer than this.
     pub nap_minutes: u32,
     pub sound: bool,
     pub sound_in: Sound,
@@ -242,6 +245,11 @@ impl Settings {
     }
 
     /// What counts for a device: its own choices, then those for its kind, then those for all.
+    /// Whether a device that leaves gets a card.
+    pub fn tells_leaving(&self) -> bool {
+        self.card_on_disconnect || self.nap_always
+    }
+
     pub fn chosen(&self, kind: &str, device: Option<&str>) -> Chosen {
         let (own, kinds) = (device.and_then(|d| self.devices.get(d)), self.kinds.get(kind));
         fn first<T: Copy>(own: Option<&Choice>, kind: Option<&Choice>, of: fn(&Choice) -> Option<T>, all: T) -> T {

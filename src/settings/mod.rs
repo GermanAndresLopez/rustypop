@@ -508,6 +508,7 @@ fn model(start: Start, settings: Settings, seen: Vec<Seen>, monitor: &Monitor) -
         failed: false,
         log: vec![],
         problems: false,
+        all_devices: false,
         copied: None,
         replay: false,
         field: None,

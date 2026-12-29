@@ -53,7 +53,23 @@ fn waiting() -> std::sync::MutexGuard<'static, VecDeque<Event>> {
 }
 
 pub fn add(events: Vec<Event>) {
-    waiting().extend(events);
+    let mut queue = waiting();
+    for e in events {
+        enqueue(&mut queue, e);
+    }
+}
+
+/// Of a device that comes and goes faster than it can be shown, only the last coming and the last going wait.
+fn enqueue(queue: &mut VecDeque<Event>, event: Event) {
+    if let Event::Arrived(new) | Event::Left(new) = &event {
+        let same = |e: &Event| matches!(e, Event::Arrived(d) | Event::Left(d) if d.key == new.key);
+        if queue.iter().filter(|e| same(e)).count() > 1
+            && let Some(first) = queue.iter().position(same)
+        {
+            queue.remove(first);
+        }
+    }
+    queue.push_back(event);
 }
 
 /// What it is, for the user or for us.
@@ -65,8 +81,14 @@ fn kind_of(d: &Device, settings: &Settings) -> Kind {
 fn next(queue: &mut VecDeque<Event>, settings: &Settings) -> Vec<Event> {
     let wanted = |d: &Device| settings.chosen(kind_of(d, settings).id(), Some(&d.key)).show;
     queue.retain(|e| match e {
-        Event::Arrived(d) => wanted(d),
-        Event::Left(d) => settings.card_on_disconnect && wanted(d),
+        Event::Arrived(d) => {
+            let wanted = wanted(d);
+            if !wanted {
+                log::info!("not told: {} is switched off in the settings", kind_of(d, settings).id());
+            }
+            wanted
+        }
+        Event::Left(d) => settings.tells_leaving() && wanted(d),
         Event::LowBattery(d) => settings.low_battery_alert && wanted(d),
         // It belongs to a card that is on the screen, or to none.
         Event::Updated(_) => false,
@@ -174,6 +196,7 @@ pub fn show_waiting(stage: &mut Stage, file: Option<&Path>, look: &dyn Fn() -> (
 
 /// A card without a device, to see how it looks: what is chosen for `kind`, or for the device `key`.
 pub fn show_demo(stage: &mut Stage, kind: Kind, key: Option<&str>, file: Option<&Path>, look: &Look, lang: Lang) {
+    log::info!("a demo was asked for");
     let settings = file.map_or_else(Settings::default, |f| config::load(f).settings);
     let chosen = settings.chosen(kind.id(), key);
     let own_name = key.and_then(|k| settings.devices.get(k)).and_then(|c| c.name.clone());
@@ -320,6 +343,19 @@ mod tests {
         q.push_front(Event::LowBattery(device("e")));
         assert_eq!(next(&mut q, &s).len(), 4);
         assert_eq!(next(&mut q, &s), [Event::LowBattery(device("e"))]);
+    }
+
+    #[test]
+    fn who_comes_and_goes_all_the_time_does_not_fill_the_queue() {
+        let mut q = VecDeque::from([Event::Arrived(device("b"))]);
+        for _ in 0..9 {
+            enqueue(&mut q, Event::Left(device("a")));
+            enqueue(&mut q, Event::Arrived(device("a")));
+        }
+        assert_eq!(q, [Event::Arrived(device("b")), Event::Left(device("a")), Event::Arrived(device("a"))]);
+        let always = Settings { nap_always: true, ..Settings::default() };
+        next(&mut q, &always);
+        assert_eq!(next(&mut q, &always), [Event::Left(device("a"))], "always means leaving too");
     }
 
     #[test]

@@ -12,7 +12,7 @@ const NAME: &str = "rustypop.log";
 /// What was written before the file grew too large.
 const OLD: &str = "rustypop.old.log";
 
-struct FileLog(Mutex<File>);
+struct FileLog(Mutex<File>, PathBuf);
 
 impl log::Log for FileLog {
     fn enabled(&self, m: &log::Metadata) -> bool {
@@ -23,11 +23,16 @@ impl log::Log for FileLog {
         if !self.enabled(r.metadata()) {
             return;
         }
+        let said = r.args().to_string();
+        // The glass says how it looks at the screen in each card's own process: once in a file is enough.
+        if said.starts_with("glass:") && std::fs::read(&self.1).is_ok_and(|all| String::from_utf8_lossy(&all).contains(&said)) {
+            return;
+        }
         // SAFETY: takes nothing and returns a plain struct.
         let t = unsafe { GetLocalTime() };
         let line = format!(
             "{:04}-{:02}-{:02} {:02}:{:02}:{:02} {:5} {}\n",
-            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, r.level(), r.args()
+            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, r.level(), said
         );
         // A log that cannot be written must not disturb the program.
         let _ = self.0.lock().unwrap_or_else(|p| p.into_inner()).write_all(line.as_bytes());
@@ -46,7 +51,7 @@ pub fn start(dir: &Path, child: bool) {
         let _ = std::fs::rename(&path, dir.join(OLD));
     }
     if let Ok(file) = OpenOptions::new().create(true).append(true).open(&path)
-        && log::set_boxed_logger(Box::new(FileLog(Mutex::new(file)))).is_ok()
+        && log::set_boxed_logger(Box::new(FileLog(Mutex::new(file), path))).is_ok()
     {
         log::set_max_level(log::LevelFilter::Info);
         // A program that ends by a fault says where. Only fixed texts are written: others could hold something of the user's.

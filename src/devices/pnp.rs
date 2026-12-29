@@ -190,8 +190,13 @@ fn gather(nodes: Vec<Node>) -> Vec<(u128, Facts)> {
         nodes.sort_by_key(|n| n.id.to_uppercase().split("&MI_").nth(1).map_or("00".to_string(), |s| s.chars().take(2).collect()));
         let on_cable = nodes.iter().any(|n| ["USB\\", "SD\\", "XBOXGIP\\", "GIP\\"].iter().any(|b| n.id.to_uppercase().starts_with(b)));
         let hub = |n: &Node| n.class == "USB" || n.class.is_empty() || n.class == "Billboard" || n.service.to_lowercase().starts_with("usbhub");
-        let more_than_a_device: bool = nodes.iter().any(|n| matches!(n.class.as_str(), "Monitor" | "Printer" | "PrintQueue" | "Bluetooth" | "Net"));
-        if !on_cable || nodes.iter().all(hub) || more_than_a_device {
+        let more_than_a_device: bool = nodes.iter().any(|n| matches!(n.class.as_str(), "Monitor" | "Printer" | "PrintQueue" | "Bluetooth"));
+        let has = |ids: &str| nodes.iter().any(|n| n.ids.contains(ids));
+        let phone = has("CLASS_FF&SUBCLASS_42&PROT_01") || nodes.iter().any(|n| n.class.to_lowercase().starts_with("android"));
+        // A phone that shares its internet is a network card too: Android's way of doing so, or files to look at beside it.
+        let shares = phone || has("CLASS_E0&SUBCLASS_01&PROT_03") || nodes.iter().any(|n| n.class == "WPD" && n.id.to_uppercase().starts_with("USB\\"));
+        let network = nodes.iter().any(|n| n.class == "Net");
+        if !on_cable || nodes.iter().all(hub) || more_than_a_device || network && !shares {
             continue;
         }
         let sound = |way: &str| nodes.iter().any(|n| n.id.to_uppercase().starts_with(&format!("SWD\\MMDEVAPI\\{{0.0.{way}.")));
@@ -202,6 +207,7 @@ fn gather(nodes: Vec<Node>) -> Vec<(u128, Facts)> {
             records: sound("1"),
             // Usage page 1, joystick and game pad; page 13 (digitizers), pen.
             gamepad: nodes.iter().any(|n| n.ids.contains("HID_DEVICE_SYSTEM_GAME") || n.ids.contains("UP:0001_U:0005") || n.ids.contains("UP:0001_U:0004") || n.id.to_uppercase().contains("&IG_")),
+            phone,
             pen: nodes.iter().any(|n| n.ids.contains("UP:000D_U:0002")),
             fixed_disk: disks.iter().any(|d| d.id.to_uppercase().starts_with("SCSI\\") || !d.removable && !d.ids.contains("GENDISK")) || nodes.iter().any(|n| n.service.eq_ignore_ascii_case("UASPStor")),
             name: name.filter(|n| !says_nothing(n)),
@@ -342,6 +348,18 @@ mod tests {
     fn a_screen_or_a_network_card_is_not_announced() {
         assert!(gather(vec![node(1, r"USB\VID_1\5", "Net", "LAN")]).is_empty());
         assert!(gather(vec![node(1, r"SWD\MMDEVAPI\{0.0.0.00000000}.{X}", "AudioEndpoint", "TV")]).is_empty());
+    }
+
+    #[test]
+    fn a_phone_that_shares_its_internet_is_one() {
+        let with = |ids: &str, n: Node| Node { ids: ids.into(), ..n };
+        let kind = |nodes| gather(nodes).first().map(|f| classify(&f.1, None).0);
+        let net = || with(r"USB\CLASS_E0&SUBCLASS_01&PROT_03", node(1, r"USB\VID_1&PID_2&MI_00\6", "Net", "Pixel"));
+        assert_eq!(kind(vec![net()]), Some(Kind::Generic), "it may be a modem");
+        assert_eq!(kind(vec![net(), with(r"USB\CLASS_FF&SUBCLASS_42&PROT_01", node(1, r"USB\VID_1&PID_2&MI_01\6", "USBDevice", ""))]), Some(Kind::Phone));
+        assert_eq!(kind(vec![node(1, r"USB\VID_1&PID_2&MI_00\6", "WPD", "Pixel"), node(1, r"USB\VID_1&PID_2&MI_01\6", "Net", "")]), Some(Kind::Phone));
+        // A dock with a network card and a card reader.
+        assert_eq!(kind(vec![node(1, r"USB\VID_1\5", "Net", "Dock"), node(1, r"SWD\WPDBUSENUM\X", "WPD", "")]), None);
     }
 
     #[test]
