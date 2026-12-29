@@ -26,15 +26,20 @@ fn end(child: &mut Child, secs: u64) -> Option<i32> {
     None
 }
 
-fn log_says(dir: &Path, what: &str) -> bool {
+/// Whether it becomes true within 5 seconds.
+fn soon(is: impl Fn() -> bool) -> bool {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(5) {
-        if std::fs::read_to_string(dir.join("rustypop.log")).is_ok_and(|s| s.contains(what)) {
+        if is() {
             return true;
         }
         std::thread::sleep(Duration::from_millis(30));
     }
     false
+}
+
+fn log_says(dir: &Path, what: &str) -> bool {
+    soon(|| std::fs::read_to_string(dir.join("rustypop.log")).is_ok_and(|s| s.contains(what)))
 }
 
 #[test]
@@ -45,7 +50,8 @@ fn one_instance_from_start_to_uninstall() {
 
     let mut first = rustypop(&dir, &["--theme", "dark", "--lang", "es", "--from-the-future", "7"]);
     assert!(log_says(&dir, "starts (language: es)"));
-    assert!(dir.join("settings.json").exists());
+    // (written a moment after the line in the log)
+    assert!(soon(|| dir.join("settings.json").exists()));
 
     let mut second = rustypop(&dir, &["--settings"]);
     assert_eq!(end(&mut second, 5), Some(0));
