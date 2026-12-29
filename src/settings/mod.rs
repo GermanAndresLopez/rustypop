@@ -19,7 +19,7 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_ERROR_DEVICE_REMOVED, DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIFactory2,
+    DXGI_ERROR_DEVICE_REMOVED, DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIFactory2,
     IDXGISwapChain1,
 };
 use windows::Win32::Graphics::Gdi::{
@@ -138,6 +138,8 @@ struct Panel {
     due: bool,
     lost: u32,
     drawn: u32,
+    /// Both buffers show the page as it is: only the card has to be drawn again.
+    settled: bool,
     /// Seconds between two pictures, when it is not a window that is drawn but a film.
     step: Option<f32>,
     /// The language of the window's title.
@@ -175,6 +177,7 @@ impl Panel {
             due: true,
             lost: 0,
             drawn: 0,
+            settled: false,
             step: None,
             field: None,
             ask,
@@ -188,7 +191,7 @@ impl Panel {
     fn set_size(&mut self, size: [u32; 2]) -> Result<()> {
         let size = size.map(|v| v.max(1));
         self.size = size.map(|v| v as f32 / self.scale);
-        self.due = true;
+        (self.due, self.settled) = (true, false);
         let Some(hwnd) = self.hwnd else { return Ok(()) };
         // SAFETY: calls on live objects; nothing holds the old buffer when it is let go for the new one.
         unsafe {
@@ -197,20 +200,21 @@ impl Panel {
             let swap_chain = match &self.swap_chain {
                 Some(s) => {
                     self.ui.gpu.context.ClearState();
-                    s.ResizeBuffers(1, size[0], size[1], DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+                    s.ResizeBuffers(2, size[0], size[1], DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
                     s.clone()
                 }
                 None => {
-                    // The kind that keeps its picture, so that a part of it can be drawn anew, and that leaves the field alone.
+                    // The older kind, with one buffer, can leave the window blank for good: Windows then takes it for covered
+                    // (DXGI_STATUS_OCCLUDED) and drops every picture. The two buffers of this one keep their pictures.
                     let desc = DXGI_SWAP_CHAIN_DESC1 {
                         Width: size[0],
                         Height: size[1],
                         Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                         BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                        BufferCount: 1,
+                        BufferCount: 2,
                         Scaling: DXGI_SCALING_STRETCH,
-                        SwapEffect: DXGI_SWAP_EFFECT_SEQUENTIAL,
+                        SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                         AlphaMode: DXGI_ALPHA_MODE_IGNORE,
                         ..Default::default()
                     };
@@ -235,8 +239,11 @@ impl Panel {
         let now = Instant::now();
         let dt = self.step.unwrap_or_else(|| (now - self.last).as_secs_f32().min(0.05));
         self.last = now;
-        let only_card = self.preview.playing && self.m.spec().is_some() && !self.due && self.events.is_empty() && !self.ui.moving;
+        let same_page = self.preview.playing && self.m.spec().is_some() && !self.due && self.events.is_empty() && !self.ui.moving;
         self.due = false;
+        // The other buffer still has the page from before its last change: it is drawn whole once.
+        let only_card = same_page && self.settled;
+        self.settled = same_page;
         if only_card {
             self.frame(dt, true)?;
         } else {
