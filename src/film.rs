@@ -304,12 +304,12 @@ fn pictures(to: &Path, lang: Lang) -> Result<()> {
         (Page::Devices, true, "device"),
         (Page::General, false, "general"),
     ] {
-        settings::picture(page, detail, open(), styled(ModelStyle::Premium), 1.0, 0.0, &to.join(format!("settings-{name}.png")))?;
+        settings::picture(page, detail, open(), styled(ModelStyle::Premium), (settings::SIZE, 1.0, 0.0), &to.join(format!("settings-{name}.png")))?;
     }
     for (style, name) in STYLES.into_iter().zip(STYLE_NAMES) {
-        settings::picture(Page::Card, false, open(), styled(style), 1.0, 0.0, &to.join(format!("settings-{}.png", name.to_lowercase())))?;
+        settings::picture(Page::Card, false, open(), styled(style), (settings::SIZE, 1.0, 0.0), &to.join(format!("settings-{}.png", name.to_lowercase())))?;
     }
-    settings::picture(Page::Card, false, open(), Settings::default(), 1.0, 0.0, &to.join("introduction.png"))?;
+    settings::picture(Page::Card, false, open(), Settings::default(), (settings::SIZE, 1.0, 0.0), &to.join("introduction.png"))?;
 
     Ok(())
 }

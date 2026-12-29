@@ -210,6 +210,7 @@ pub struct Ui {
 }
 
 const PAD: f32 = 18.0;
+const WIDEST_TILE: f32 = 240.0;
 
 impl Ui {
     pub fn new(gpu: Gpu, look: &Look, still: bool) -> Result<Ui> {
@@ -737,7 +738,8 @@ impl Ui {
     /// Choices with a picture each, in columns.
     pub fn tiles(&mut self, key: &str, count: usize, columns: usize, height: f32, chosen: Option<usize>, mut draw: impl FnMut(&mut Ui, usize, Area)) -> Option<usize> {
         let gap = 10.0;
-        let w = (self.w - 2.0 * PAD - gap * (columns - 1) as f32) / columns as f32;
+        // No wider than its picture needs.
+        let w = ((self.w - 2.0 * PAD - gap * (columns - 1) as f32) / columns as f32).min(WIDEST_TILE);
         let rows = count.div_ceil(columns);
         let a = self.block(rows as f32 * (height + gap) - gap);
         let places: Vec<Area> = (0..count).map(|i| [a[0] + (i % columns) as f32 * (w + gap), a[1] + (i / columns) as f32 * (height + gap), w, height]).collect();

@@ -290,7 +290,7 @@ impl Panel {
         let Panel { hwnd, ui, m, preview, target, size, scale, .. } = self;
         let stage = m.stage_area(*size);
         // The desktop, as wide as the widest place where it is shown.
-        let wide = ((stage.map_or(size[0] - 262.0, |s| s[2])) * *scale).clamp(320.0, 2560.0) as u32;
+        let wide = ((stage.map_or(pages::column(*size)[1], |s| s[2])) * *scale).clamp(320.0, 2560.0) as u32;
         if ui.desk.as_ref().is_none_or(|d| d.size[0] * 7 < wide * 5) {
             // Only in the window it is the user's own.
             let own = if hwnd.is_some() { own_wallpaper() } else { None };
@@ -528,7 +528,7 @@ fn model(start: Start, settings: Settings, seen: Vec<Seen>, monitor: &Monitor) -
 }
 
 /// The window's inner size in logical pixels.
-const SIZE: [f32; 2] = [940.0, 720.0];
+pub const SIZE: [f32; 2] = [940.0, 720.0];
 const LEAST: [f32; 2] = [820.0, 540.0];
 
 /// Shows the window until it is closed. `ask` is called with what only the program beside the clock can do.
@@ -783,13 +783,13 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
     LRESULT(0)
 }
 
-/// Draws a page into a file, without a window. With `detail` the first thing of its list is open. The devices are made up.
-pub fn picture(page: Page, detail: bool, start: Start, settings: Settings, scale: f32, scroll: f32, out: &Path) -> Result<()> {
+/// Draws a page into a file, without a window. With `detail` the first thing of its list is open. The size is in logical pixels. The devices are made up.
+pub fn picture(page: Page, detail: bool, start: Start, settings: Settings, (size, scale, scroll): ([f32; 2], f32, f32), out: &Path) -> Result<()> {
     let mut m = model(start, settings, made_up_devices(), &Monitor { work: RECT { right: 1920, bottom: 1032, ..Default::default() }, dpi: 96 });
     m.page = page;
     m.log = ["13:20:24 INFO  a card was shown: 264 frames in 4.4 s", "13:20:19 INFO  arrived: usb (Volume), battery not known", "13:13:53 WARN  the settings could not be drawn: 0x887A0005", "13:13:30 ERROR the log cannot be copied", "13:12:02 INFO  RustyPop 0.1.0 starts (language: es)"].map(|l| format!("2026-12-29 {l}")).into();
     m.detail = detail.then(|| if page == Page::Kinds { pages::Detail::Kind(Kind::Headset) } else { pages::Detail::Device("1".into()) });
-    let size = SIZE.map(|v| (v * scale) as u32);
+    let size = size.map(|v| (v * scale) as u32);
     let mut panel = Panel::new(m, None, size, scale, true, Box::new(|_| {}))?;
     let gpu = panel.ui.gpu.clone();
     crate::card::picture::save_drawn(&gpu, size, out, |target| {

@@ -29,6 +29,13 @@ pub enum Page {
     Log,
 }
 
+/// Where the page begins and how wide it is: in the middle of the room beside the list of pages.
+pub fn column(size: [f32; 2]) -> [f32; 2] {
+    let room = size[0] - SIDE - 48.0;
+    let w = room.min(WIDEST);
+    [(SIDE + 24.0 + (room - w) / 2.0).round(), w]
+}
+
 impl Page {
     pub const ALL: [Page; 7] = [Page::Card, Page::Place, Page::Sounds, Page::Kinds, Page::Devices, Page::General, Page::Log];
 
@@ -100,6 +107,8 @@ pub struct Model {
 }
 
 pub const SIDE: f32 = 214.0;
+/// The page is not wider than this, however wide the window is.
+const WIDEST: f32 = 740.0;
 const TOP: f32 = 78.0;
 const STAGE: f32 = 264.0;
 pub const FIELD: &str = "name field";
@@ -282,7 +291,8 @@ impl Model {
 
     pub fn stage_area(&self, size: [f32; 2]) -> Option<Area> {
         // In a low window the page needs its room too.
-        self.stage().map(|h| [SIDE + 24.0, TOP, size[0] - SIDE - 48.0, h.min((size[1] - TOP) * 0.5)])
+        let [x, w] = column(size);
+        self.stage().map(|h| [x, TOP, w, h.min((size[1] - TOP) * 0.5)])
     }
 
     /// Where the buttons for the preview are.
@@ -325,6 +335,7 @@ pub fn window(ui: &mut Ui, m: &mut Model, size: [f32; 2], stage: impl FnOnce(&mu
         None => TOP - 8.0,
     };
     ui.scrolling([SIDE, top, size[0] - SIDE, size[1] - top], |ui| {
+        [ui.x, ui.w] = column(size);
         if m.failed {
             let text = m.t("Your changes could not be saved. Is the disk full or the file open somewhere else?");
             let c = ui.colors.danger;
@@ -462,10 +473,11 @@ fn side(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
 }
 
 fn header(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
-    let mut x = SIDE + 28.0;
+    let [left, wide] = column(size);
+    let mut x = left + 4.0;
     let c = ui.colors;
     if m.detail.is_some() {
-        let a = [SIDE + 20.0, 26.0, 36.0, 36.0];
+        let a = [left - 4.0, 26.0, 36.0, 36.0];
         let t = ui.touch(id("back"), a, true);
         ui.fill(a, 18.0, c.control, if t.held { 1.6 } else if t.over { 1.2 } else { 0.7 });
         ui.label("\u{e72b}", Type::sign(14), a, c.text);
@@ -483,10 +495,10 @@ fn header(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
     };
     let show = m.t("Show it on the screen");
     let button = m.stage().map(|_| ui.button_size(show));
-    let room = size[0] - x - 24.0 - button.map_or(0.0, |b| b[0] + 16.0);
+    let room = left + wide - x - button.map_or(0.0, |b| b[0] + 16.0);
     ui.label(&name, TITLE, [x, 22.0, room, 44.0], c.text);
     if let Some(b) = button
-        && ui.button("show", show, [size[0] - 24.0 - b[0], 44.0 - b[1] / 2.0, b[0], b[1]], true)
+        && ui.button("show", show, [left + wide - b[0], 44.0 - b[1] / 2.0, b[0], b[1]], true)
     {
         let (kind, key) = m.subject();
         m.ask = Some(Ask::Demo(kind, key));

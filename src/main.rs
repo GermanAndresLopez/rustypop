@@ -246,7 +246,11 @@ fn try_tools(args: &args::Args) -> Result<(), String> {
         let lang = Lang::choose(None, args.lang.as_deref().or(look.language.as_deref()), None);
         let start = settings::Start { file: None, look, lang };
         let (scale, scroll) = (number("--scale", &args.scale, 1.0, 4.0)?.max(0.5), number("--time", &args.time, 0.0, 9000.0)?);
-        return settings::picture(page, open, start, config::Settings { welcomed: args.page.is_some(), ..config::Settings::default() }, scale, scroll, out.as_ref()).map_err(|e| format!("the picture cannot be made: {e}"));
+        let size = match args.size.as_deref() {
+            Some(s) => s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])).filter(|s: &[f32; 2]| s.iter().all(|v| (200.0..=4000.0).contains(v))).ok_or("--size: for example 1500x800")?,
+            None => settings::SIZE,
+        };
+        return settings::picture(page, open, start, config::Settings { welcomed: args.page.is_some(), ..config::Settings::default() }, (size, scale, scroll), out.as_ref()).map_err(|e| format!("the picture cannot be made: {e}"));
     }
     let kind = match args.render.as_ref().or(args.demo.as_ref()) {
         Some(id) => Kind::named(id).ok_or_else(|| format!("\"{id}\" is not a model; there are: {}", Kind::ALL.iter().map(|k| k.id()).collect::<Vec<_>>().join(", ")))?,
