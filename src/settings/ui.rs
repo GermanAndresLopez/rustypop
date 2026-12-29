@@ -202,8 +202,7 @@ pub struct Ui {
     first: bool,
     scroll: Spring,
     scrolled: Option<Area>,
-    /// The simple one and the whole one.
-    logo: [Option<ID2D1Bitmap1>; 2],
+    logo: Option<ID2D1Bitmap1>,
     /// The desktop on which notifications are shown, and the pictures of the devices.
     pub desk: Option<Desk>,
     pub models: Option<ID2D1Bitmap1>,
@@ -246,7 +245,7 @@ impl Ui {
             first: true,
             scroll: Spring::new(0.0, 0.22),
             scrolled: None,
-            logo: [None, None],
+            logo: None,
             desk: None,
             models: None,
             mark: None,
@@ -691,14 +690,11 @@ impl Ui {
 
     /// The program's own icon.
     pub fn logo(&mut self, a: Area, opacity: f32) {
-        // Small, only the simple one can be recognised.
-        let which = (a[2] > 30.0) as usize;
-        if self.logo[which].is_none() {
-            let read = if which == 1 { icon::large_png().and_then(|p| picture::read(Source::Bytes(p), None)) } else { icon::simple_pixels() };
-            let made = read.and_then(|(pixels, size)| upload(&self.gpu, &pixels, size));
-            self.logo[which] = made.inspect_err(|e| log::warn!("the logo cannot be drawn: {e}")).ok();
+        if self.logo.is_none() {
+            let made = icon::png().and_then(|p| picture::read(Source::Bytes(p), None)).and_then(|(pixels, size)| upload(&self.gpu, &pixels, size));
+            self.logo = made.inspect_err(|e| log::warn!("the logo cannot be drawn: {e}")).ok();
         }
-        if let Some(b) = &self.logo[which] {
+        if let Some(b) = &self.logo {
             // SAFETY: between BeginDraw and EndDraw, a bitmap of this context.
             unsafe { self.gpu.d2d.DrawBitmap(b, Some(&rect(a)), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) };
         }

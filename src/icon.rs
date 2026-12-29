@@ -1,13 +1,11 @@
-//! The program's icon, for windows, the tray and the settings. It is in the exe (`build.rs` puts `assets/rustypop.ico` there): up to 28 pixels only
-//! the notification, which can still be recognised then, and the whole picture above.
+//! The program's icon, for windows, the tray and the settings. It is in the exe: `build.rs` puts `assets/rustypop.ico` there.
 
 use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::{FindResourceW, GetModuleHandleW, LoadResource, LockResource, SizeofResource};
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetSystemMetrics, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, RT_ICON, SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON};
 use windows::core::{PCWSTR, Result};
 
-/// The numbers of two pictures in the exe, by their order in the file: 28 pixels, and 256 as PNG.
-const SMALL: usize = 4;
+/// The number of the picture of 256 pixels, a PNG, by its order in the file.
 const LARGE: usize = 10;
 
 pub struct Icon(pub HICON);
@@ -32,32 +30,18 @@ impl Icon {
     }
 }
 
-/// One picture of the icon as it is in the exe.
-fn resource(id: usize) -> Result<&'static [u8]> {
+/// The icon in its largest size, as a PNG.
+pub fn png() -> Result<&'static [u8]> {
     // SAFETY: resources of our own exe stay in memory as long as the program, and are as long as Windows says.
     unsafe {
         let module = Some(GetModuleHandleW(None)?);
-        let found = FindResourceW(module, PCWSTR(id as _), RT_ICON);
+        let found = FindResourceW(module, PCWSTR(LARGE as _), RT_ICON);
         if found.is_invalid() {
             return Err(windows::core::Error::from_thread());
         }
         let (at, len) = (LockResource(LoadResource(module, found)?), SizeofResource(module, found));
         if at.is_null() { Err(E_FAIL.into()) } else { Ok(std::slice::from_raw_parts(at.cast(), len as usize)) }
     }
-}
-
-/// The whole picture, a PNG of 256 pixels.
-pub fn large_png() -> Result<&'static [u8]> {
-    resource(LARGE)
-}
-
-/// The simple picture and its size: blue, green, red and alpha, premultiplied.
-pub fn simple_pixels() -> Result<(Vec<u8>, [u32; 2])> {
-    const SIZE: usize = 28;
-    // After a header of 40 bytes, from the bottom to the top.
-    let rows = resource(SMALL)?.get(40..40 + SIZE * SIZE * 4).ok_or(E_FAIL)?;
-    let over = |p: &[u8; 4]| [0, 1, 2, 3].map(|i| if i == 3 { p[3] } else { (p[i] as u32 * p[3] as u32 / 255) as u8 });
-    Ok((rows.chunks(SIZE * 4).rev().flat_map(|r| r.as_chunks::<4>().0.iter().flat_map(over)).collect(), [SIZE as u32; 2]))
 }
 
 /// Gives a window its icons; they have to live as long as it does.
@@ -91,13 +75,10 @@ mod tests {
     }
 
     #[test]
-    fn its_pictures_have_clear_corners_and_a_full_middle() {
-        let large = read(Source::Bytes(large_png().unwrap()), None).unwrap();
-        assert_eq!(large.1, [256; 2]);
-        for (p, [w, h]) in [large, simple_pixels().unwrap()] {
-            assert_eq!(p.len(), (w * h * 4) as usize);
-            assert!(p[3] < 40, "the corner is empty");
-            assert_eq!(p[((h / 2 * w + w / 2) * 4 + 3) as usize], 255);
-        }
+    fn its_picture_has_clear_corners_and_a_full_middle() {
+        let (p, size) = read(Source::Bytes(png().unwrap()), None).unwrap();
+        assert_eq!((size, p.len()), ([256; 2], 256 * 256 * 4));
+        assert!(p[3] < 40, "the corner is empty");
+        assert_eq!(p[(128 * 256 + 128) * 4 + 3], 255);
     }
 }
