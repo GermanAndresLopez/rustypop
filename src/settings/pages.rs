@@ -25,8 +25,9 @@ pub enum Page {
     Sounds,
     Kinds,
     Devices,
+    Notices,
     General,
-    Log,
+    Help,
 }
 
 /// Where the page begins and how wide it is: in the middle of the room beside the list of pages.
@@ -37,11 +38,12 @@ pub fn column(size: [f32; 2]) -> [f32; 2] {
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [Page::Card, Page::Place, Page::Sounds, Page::Kinds, Page::Devices, Page::General, Page::Log];
+    /// In the order of the list: the notification itself, the devices, and the program.
+    pub const ALL: [Page; 8] = [Page::Card, Page::Place, Page::Sounds, Page::Notices, Page::Devices, Page::Kinds, Page::General, Page::Help];
 
     /// For `--page`.
     pub fn named(name: &str) -> Option<Page> {
-        let names = ["card", "place", "sounds", "kinds", "devices", "general", "log"];
+        let names = ["card", "place", "sounds", "notices", "devices", "kinds", "general", "help"];
         names.iter().position(|n| *n == name).map(|i| Page::ALL[i])
     }
 }
@@ -156,7 +158,7 @@ impl Model {
 
     /// What was written since then belongs to the page too.
     pub fn read_log(&mut self) {
-        if let (Page::Log, Some(dir)) = (self.page, self.folder()) {
+        if let (Page::Help, Some(dir)) = (self.page, self.folder()) {
             self.log = logging::latest(&dir, ENTRIES);
         }
     }
@@ -308,8 +310,9 @@ impl Model {
             Page::Sounds => ("\u{e767}", 0xe0527a, self.t("Sounds")),
             Page::Kinds => ("\u{e772}", 0xe07a2c, self.t("Device types")),
             Page::Devices => ("\u{e702}", 0x1f9fb8, self.t("My devices")),
+            Page::Notices => ("\u{ea8f}", 0xc9922a, self.t("When to tell me")),
             Page::General => ("\u{e713}", 0x74777f, self.t("General")),
-            Page::Log => ("\u{e8a5}", 0x3a9a5c, self.t("Log")),
+            Page::Help => ("\u{e897}", 0x3a9a5c, self.t("Help")),
         }
     }
 }
@@ -352,8 +355,9 @@ pub fn window(ui: &mut Ui, m: &mut Model, size: [f32; 2], stage: impl FnOnce(&mu
                 Page::Sounds => sounds(ui, m),
                 Page::Kinds => kinds(ui, m),
                 Page::Devices => devices(ui, m),
+                Page::Notices => notices(ui, m),
                 Page::General => general(ui, m),
-                Page::Log => log(ui, m),
+                Page::Help => help(ui, m),
             },
         }
     });
@@ -436,17 +440,25 @@ fn side(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
     let c = ui.colors;
     ui.fill([0.0, 0.0, SIDE, size[1]], 0.0, c.side, 1.0);
     ui.text("RustyPop", HEAD, 24.0, 28.0, SIDE - 40.0, c.text);
-    let h = 38.0 * ui.text_scale.max(1.0);
+    // What the pages are about, and which one is the first of each part.
+    let parts = [(0, m.t("Notification")), (4, m.t("Devices")), (6, m.t("Program"))];
+    const HEADING: f32 = 30.0;
+    let (top, count) = (60.0, Page::ALL.len() as f32);
+    let h = (38.0 * ui.text_scale.max(1.0)).min((size[1] - top - 12.0 - HEADING * parts.len() as f32) / count - 4.0);
+    let y = |i: usize| top + i as f32 * (h + 4.0) + parts.iter().filter(|p| p.0 <= i).count() as f32 * HEADING;
     let mut new = None;
     // One stop for the Tab key: the arrows go through the pages.
     let whole = id("pages");
-    let nav = [12.0, 66.0, SIDE - 24.0];
+    let (left, wide) = (12.0, SIDE - 24.0);
+    for (i, name) in parts {
+        ui.label(name, SMALL, [left + 12.0, y(i) - HEADING + 4.0, wide - 20.0, HEADING - 6.0], c.soft);
+    }
     let at = Page::ALL.iter().position(|p| *p == m.page).unwrap_or(0);
-    let slide = ui.anim(id("page mark"), at as f32, 0.28);
-    ui.fill([nav[0], nav[1] + slide * (h + 4.0), nav[2], h], 9.0, c.control, 1.0);
-    ui.fill([nav[0], nav[1] + slide * (h + 4.0) + h / 2.0 - 8.0, 3.0, 16.0], 1.5, c.accent, 1.0);
+    let slide = ui.anim(id("page mark"), y(at), 0.28);
+    ui.fill([left, slide, wide, h], 9.0, c.control, 1.0);
+    ui.fill([left, slide + h / 2.0 - 8.0, 3.0, 16.0], 1.5, c.accent, 1.0);
     for (i, page) in Page::ALL.iter().enumerate() {
-        let a = [nav[0], nav[1] + i as f32 * (h + 4.0), nav[2], h];
+        let a = [left, y(i), wide, h];
         let t = ui.touch(id((whole, i)), a, false);
         if t.over && i != at {
             ui.fill(a, 9.0, c.control, if t.held { 0.9 } else { 0.5 });
@@ -460,8 +472,8 @@ fn side(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
             ui.focus = Some(whole);
         }
     }
-    let t = ui.touch(whole, [nav[0], nav[1] + at as f32 * (h + 4.0), nav[2], h], true);
-    ui.ring(t.focused, [nav[0], nav[1] + at as f32 * (h + 4.0), nav[2], h], 9.0);
+    let t = ui.touch(whole, [left, y(at), wide, h], true);
+    ui.ring(t.focused, [left, y(at), wide, h], 9.0);
     if let Some(way) = ui.arrow(t.focused) {
         new = Some(Page::ALL[(at as i32 + way).rem_euclid(Page::ALL.len() as i32) as usize]);
     }
@@ -611,14 +623,6 @@ fn card(ui: &mut Ui, m: &mut Model) {
             if v != m.settings.card_scale {
                 (m.settings.card_scale, m.dirty) = (v, true);
             }
-        }
-    });
-    ui.group(m.t("Time"), |ui| {
-        ui.row(m.t("How long it stays"), m.t("It never leaves while the mouse is on it. A click opens the device's settings or the drive."), [0.0; 2]);
-        let names: Vec<String> = DURATIONS.iter().map(|s| if *s == 0 { m.t("Until I close it").into() } else { format!("{s} s") }).collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        if let Some(i) = ui.chips("duration", &names, DURATIONS.iter().position(|s| *s == m.settings.duration_seconds)) {
-            (m.settings.duration_seconds, m.dirty) = (DURATIONS[i], true);
         }
     });
 }
@@ -800,7 +804,7 @@ fn gallery(ui: &mut Ui, m: &mut Model, leaving: bool, now: Option<Sound>, like: 
     let kind = m.subject().0;
     ui.group(title, |ui| {
         let about = if leaving && !m.settings.tells_leaving() {
-            m.t("Only heard if you turn on the notification for leaving devices, under General.")
+            m.t("Only heard if you turn on the notification for leaving devices, under When to tell me.")
         } else {
             m.t("Click one to hear it. Automatic plays chimes for earbuds and clay for the rest.")
         };
@@ -975,6 +979,10 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
     let like = if matches!(d, Detail::Kind(_)) { m.t("As for all") } else { m.t("As its type") };
     let mut new = choice.clone();
     ui.group("", |ui| {
+        let shown = m.settings.chosen(kind.id(), if let Detail::Device(key) = d { Some(key) } else { None }).show;
+        if ui.toggle("show", m.t("Show its notifications"), m.t("When it is off, it connects without a notification and without a sound."), shown) {
+            new.show = Some(!shown);
+        }
         if let Detail::Device(key) = d {
             let a = ui.row(m.t("Name"), m.t("Only inside RustyPop. Leave it empty to get the original back."), [270.0, 36.0 * ui.text_scale.max(1.0)]);
             let c = ui.colors;
@@ -993,16 +1001,6 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
             if let Some(i) = ui.chips("kind", &names, Some(at)) {
                 new.kind = i.checked_sub(1).map(|i| Kind::ALL[i].id().into());
             }
-        }
-        let shown = m.settings.chosen(kind.id(), if let Detail::Device(key) = d { Some(key) } else { None }).show;
-        if ui.toggle("show", m.t("Show its notifications"), m.t("When it is off, it connects without a notification and without a sound."), shown) {
-            new.show = Some(!shown);
-        }
-        if let Detail::Device(key) = d
-            && (choice.hidden || !m.seen.iter().any(|s| s.connected && s.device.key == *key))
-            && ui.toggle("hidden", m.t("Hide it from the list"), m.t("For one you no longer have but Windows still remembers. Nothing is deleted, and if it connects it is shown again."), choice.hidden)
-        {
-            new.hidden = !choice.hidden;
         }
     });
     ui.group(m.t("Look"), |ui| {
@@ -1038,6 +1036,15 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
             *(if leaving { &mut new.sound_out } else { &mut new.sound_in }) = s;
         }
     }
+    if let Detail::Device(key) = d
+        && (choice.hidden || !m.seen.iter().any(|s| s.connected && s.device.key == *key))
+    {
+        ui.group("", |ui| {
+            if ui.toggle("hidden", m.t("Hide it from the list"), m.t("For one you no longer have but Windows still remembers. Nothing is deleted, and if it connects it is shown again."), choice.hidden) {
+                new.hidden = !choice.hidden;
+            }
+        });
+    }
     let reset = m.t("Undo all of this");
     if !choice.is_empty() {
         let size = ui.button_size(reset);
@@ -1070,8 +1077,15 @@ fn weight(line: &str) -> u8 {
     }
 }
 
-fn log(ui: &mut Ui, m: &mut Model) {
-    ui.group("", |ui| {
+fn help(ui: &mut Ui, m: &mut Model) {
+    ui.group(m.t("About"), |ui| {
+        ui.row(
+            concat!("RustyPop ", env!("CARGO_PKG_VERSION")),
+            m.t("It never uses the internet. The names of your devices stay on this PC. The glass background looks at the screen behind the notification only to draw it: nothing is kept."),
+            [0.0; 2],
+        );
+    });
+    ui.group(m.t("Log"), |ui| {
         ui.row(m.t("What this is for"), m.t("RustyPop writes down here what it does and what goes wrong. If something fails, save a copy and send it to whoever develops RustyPop, with a few words on what happened: it helps to find the fault and to make the program better. It holds neither the names of your devices nor their Bluetooth addresses, and it does not leave this PC unless you send it."), [0.0; 2]);
         let save = m.t("Save");
         let size = ui.button_size(save);
@@ -1154,44 +1168,9 @@ fn naps(ui: &mut Ui, m: &mut Model) {
     }
 }
 
-fn general(ui: &mut Ui, m: &mut Model) {
+/// When something is told, and for how long.
+fn notices(ui: &mut Ui, m: &mut Model) {
     ui.group("", |ui| {
-        ui.mark("\u{e7e8}", 0x3a9a5c);
-        if ui.toggle("startup", m.t("Start with Windows"), m.t("RustyPop opens by itself when you sign in."), m.autostart) {
-            let done = if m.autostart { autostart::remove(autostart::name()) } else { autostart::add(autostart::name()).inspect_err(|e| log::error!("the startup entry cannot be written: {e}")).is_ok() };
-            if done {
-                m.autostart = !m.autostart;
-            }
-        }
-        ui.mark("\u{e70d}", 0x2f7fe6);
-        if ui.toggle("tray", m.t("Show the icon in the system tray"), m.t("It is the small RustyPop icon in the taskbar, next to the time. Notifications keep appearing without it. To come back to these settings, open RustyPop again."), m.settings.tray_icon) {
-            (m.settings.tray_icon, m.dirty, m.ask) = (!m.settings.tray_icon, true, Some(Ask::Tray));
-        }
-        // The corner of the screen it is about.
-        let a = ui.block(58.0);
-        let seen = ui.anim(id("tray seen"), m.settings.tray_icon as u8 as f32, 0.35).clamp(0.0, 1.0);
-        ui.desktop(&Screen::new(a, 10.0), 32.0, seen);
-        // Without the icon there is no menu to end it from.
-        if !m.settings.tray_icon {
-            let quit = m.t("Quit");
-            let size = ui.button_size(quit);
-            let a = ui.row(m.t("Quit RustyPop"), m.t("No more notifications until you open it again."), size);
-            if ui.button("quit", quit, a, false) {
-                m.ask = Some(Ask::Quit);
-            }
-        }
-    });
-    ui.group(m.t("Language"), |ui| {
-        ui.row("", m.t("Automatic uses the language of rustyfiles or Windows."), [0.0; 2]);
-        let langs: Vec<Lang> = Lang::all().collect();
-        let names: Vec<&str> = [m.t("Automatic")].into_iter().chain(langs.iter().map(|l| l.name())).collect();
-        let now = m.settings.language.as_deref().and_then(Lang::named).and_then(|n| langs.iter().position(|l| *l == n));
-        if let Some(i) = ui.chips("language", &names, Some(now.map_or(0, |i| i + 1))) {
-            m.speak(i.checked_sub(1).map(|i| langs[i]));
-            ui.again = true;
-        }
-    });
-    ui.group(m.t("When to tell me"), |ui| {
         ui.block(0.0);
         const ALL: [Notify; 3] = [Notify::Smart, Notify::Always, Notify::Windows];
         let ways = [
@@ -1235,19 +1214,60 @@ fn general(ui: &mut Ui, m: &mut Model) {
     if !always {
         ui.group(m.t("Bluetooth mice and keyboards"), |ui| naps(ui, m));
     }
-    ui.group(m.t("Animation"), |ui| {
+    ui.group(m.t("Time"), |ui| {
+        ui.row(m.t("How long it stays"), m.t("It never leaves while the mouse is on it. A click opens the device's settings or the drive."), [0.0; 2]);
+        let names: Vec<String> = DURATIONS.iter().map(|s| if *s == 0 { m.t("Until I close it").into() } else { format!("{s} s") }).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        if let Some(i) = ui.chips("duration", &names, DURATIONS.iter().position(|s| *s == m.settings.duration_seconds)) {
+            (m.settings.duration_seconds, m.dirty) = (DURATIONS[i], true);
+        }
+    });
+}
+
+fn general(ui: &mut Ui, m: &mut Model) {
+    ui.group("", |ui| {
+        ui.mark("\u{e7e8}", 0x3a9a5c);
+        if ui.toggle("startup", m.t("Start with Windows"), m.t("RustyPop opens by itself when you sign in."), m.autostart) {
+            let done = if m.autostart { autostart::remove(autostart::name()) } else { autostart::add(autostart::name()).inspect_err(|e| log::error!("the startup entry cannot be written: {e}")).is_ok() };
+            if done {
+                m.autostart = !m.autostart;
+            }
+        }
+        ui.mark("\u{e70d}", 0x2f7fe6);
+        if ui.toggle("tray", m.t("Show the icon in the system tray"), m.t("It is the small RustyPop icon in the taskbar, next to the time. Notifications keep appearing without it. To come back to these settings, open RustyPop again."), m.settings.tray_icon) {
+            (m.settings.tray_icon, m.dirty, m.ask) = (!m.settings.tray_icon, true, Some(Ask::Tray));
+        }
+        // The corner of the screen it is about.
+        let a = ui.block(58.0);
+        let seen = ui.anim(id("tray seen"), m.settings.tray_icon as u8 as f32, 0.35).clamp(0.0, 1.0);
+        ui.desktop(&Screen::new(a, 10.0), 32.0, seen);
+        // Without the icon there is no menu to end it from.
+        if !m.settings.tray_icon {
+            let quit = m.t("Quit");
+            let size = ui.button_size(quit);
+            let a = ui.row(m.t("Quit RustyPop"), m.t("No more notifications until you open it again."), size);
+            if ui.button("quit", quit, a, false) {
+                m.ask = Some(Ask::Quit);
+            }
+        }
+    });
+    ui.group(m.t("Language"), |ui| {
+        ui.row("", m.t("Automatic uses the language of rustyfiles or Windows."), [0.0; 2]);
+        let langs: Vec<Lang> = Lang::all().collect();
+        let names: Vec<&str> = [m.t("Automatic")].into_iter().chain(langs.iter().map(|l| l.name())).collect();
+        let now = m.settings.language.as_deref().and_then(Lang::named).and_then(|n| langs.iter().position(|l| *l == n));
+        if let Some(i) = ui.chips("language", &names, Some(now.map_or(0, |i| i + 1))) {
+            m.speak(i.checked_sub(1).map(|i| langs[i]));
+            ui.again = true;
+        }
+    });
+    ui.group(m.t("Performance"), |ui| {
+        ui.mark("\u{ec4a}", 0x8a63e8);
         ui.row(m.t("Frames per second"), m.t("30 spares the battery and the graphics card. Automatic uses 30 on battery and 60 when plugged in."), [0.0; 2]);
         const RATES: [FrameRate; 3] = [FrameRate::Sixty, FrameRate::Thirty, FrameRate::Auto];
         if let Some(i) = ui.chips("frames", &["60", "30", m.t("Automatic")], RATES.iter().position(|r| *r == m.settings.frame_rate)) {
             (m.settings.frame_rate, m.dirty) = (RATES[i], true);
         }
-    });
-    ui.group(m.t("About"), |ui| {
-        ui.row(
-            concat!("RustyPop ", env!("CARGO_PKG_VERSION")),
-            m.t("It never uses the internet. The names of your devices stay on this PC. The glass background looks at the screen behind the notification only to draw it: nothing is kept."),
-            [0.0; 2],
-        );
     });
 }
 

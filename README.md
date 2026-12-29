@@ -90,7 +90,8 @@ Every choice is shown at once in a live preview, on a small desktop with your ow
 |---|---|
 | <img src="assets/en/settings-position.png" alt="Position"> **Position**: bottom right, five other places, or drag the notification to your own | <img src="assets/en/settings-sounds.png" alt="Sounds"> **Sounds**: a gallery for arriving and for leaving |
 | <img src="assets/en/settings-type.png" alt="Device types"> **Device types**: style, colour and sound for each type | <img src="assets/en/settings-device.png" alt="One device"> **My devices**: a name, model, style and sound for each |
-| <img src="assets/en/introduction.png" alt="Introduction"> **The first time**: choose your language | <img src="assets/en/settings-general.png" alt="General"> **General**: start, language, battery warnings and animation |
+| <img src="assets/en/introduction.png" alt="Introduction"> **The first time**: choose your language | <img src="assets/en/settings-general.png" alt="General"> **General**: start, system tray, language and performance |
+| <img src="assets/en/settings-notices.png" alt="When to tell me"> **When to tell me**: what is worth a notification, and how long it stays | <img src="assets/en/settings-help.png" alt="Help"> **Help**: the log, to read it or save a copy |
 
 ## Install
 
@@ -108,7 +109,7 @@ you delete them.
 ## What it knows, and what it does not
 
 - **No network**: no telemetry, no updates of its own, no ads. The names of your devices never leave your PC and are not written to the log. You can read the log and save
-  a copy of it in the settings, under *Log*: it helps when something fails.
+  a copy of it in the settings, under *Help*: it helps when something fails.
 - No administrator rights, no drivers, no services. It only reads what devices report to Windows and never writes to them.
 - A battery appears only when the device tells Windows how much is left; RustyPop never guesses. Many devices with a wireless receiver do not tell.
 - Printers and network adapters are told when they are plugged in with a cable. Printers on the network, plain USB hubs and what is built into the PC are not.
@@ -116,7 +117,7 @@ you delete them.
 - Two devices with the same name are numbered in **My devices**, and each has its own switch, name, style and sounds.
 - When Windows does not say what kind of device it is, a generic model is shown, and you can choose the right one.
 - No notification appears while a full-screen program, a presentation or Windows' quiet time is active, and none is shown later for it.
-- Mice and keyboards that switch off to save power do not notify you each time they wake up, unless you ask for it under General.
+- Mice and keyboards that switch off to save power do not notify you each time they wake up, unless you ask for it under *When to tell me*.
 
 Known limits: the settings do not support screen readers yet, though the keyboard reaches everything. Windows on ARM was not tried.
 

@@ -302,7 +302,9 @@ fn pictures(to: &Path, lang: Lang) -> Result<()> {
         (Page::Sounds, false, "sounds"),
         (Page::Kinds, true, "type"),
         (Page::Devices, true, "device"),
+        (Page::Notices, false, "notices"),
         (Page::General, false, "general"),
+        (Page::Help, false, "help"),
     ] {
         settings::picture(page, detail, open(), styled(ModelStyle::Premium), (settings::SIZE, 1.0, 0.0), &to.join(format!("settings-{name}.png")))?;
     }

@@ -90,7 +90,8 @@ Cada cambio se ve al momento en una vista previa en vivo, sobre un pequeño escr
 |---|---|
 | <img src="assets/es/settings-position.png" alt="Posición"> **Posición**: abajo a la derecha, otros cinco lugares, o arrastra la notificación al tuyo | <img src="assets/es/settings-sounds.png" alt="Sonidos"> **Sonidos**: una galería de entrada y otra de salida |
 | <img src="assets/es/settings-type.png" alt="Tipos de dispositivo"> **Tipos de dispositivo**: estilo, color y sonido para cada tipo | <img src="assets/es/settings-device.png" alt="Un dispositivo"> **Mis dispositivos**: nombre, modelo, estilo y sonido para cada uno |
-| <img src="assets/es/introduction.png" alt="Presentación"> **La primera vez**: elige tu idioma | <img src="assets/es/settings-general.png" alt="General"> **General**: inicio, idioma, avisos de batería y animación |
+| <img src="assets/es/introduction.png" alt="Presentación"> **La primera vez**: elige tu idioma | <img src="assets/es/settings-general.png" alt="General"> **General**: inicio, bandeja del sistema, idioma y rendimiento |
+| <img src="assets/es/settings-notices.png" alt="Cuándo avisar"> **Cuándo avisar**: qué merece una notificación y cuánto dura | <img src="assets/es/settings-help.png" alt="Ayuda"> **Ayuda**: el registro, para leerlo o guardar una copia |
 
 ## Instalar
 
@@ -109,7 +110,7 @@ que los borres.
 ## Lo que sabe y lo que no
 
 - **No usa la red**: sin telemetría, sin actualizaciones propias y sin anuncios. Los nombres de tus dispositivos no salen del PC ni se escriben en el registro. El registro se puede
-  leer y guardar en los ajustes, en *Registro*: ayuda cuando algo falla.
+  leer y guardar en los ajustes, en *Ayuda*: ayuda cuando algo falla.
 - Sin permisos de administrador, sin controladores y sin servicios. Solo lee lo que los dispositivos informan a Windows y nunca escribe en ellos.
 - La batería aparece solo si el dispositivo le dice a Windows cuánta queda; RustyPop nunca la adivina. Muchos dispositivos con receptor inalámbrico no lo dicen.
 - Las impresoras y los adaptadores de red se avisan si se conectan por cable. Las impresoras de red, los concentradores USB y lo que va dentro del PC, no.
@@ -117,7 +118,7 @@ que los borres.
 - Dos dispositivos con el mismo nombre salen numerados en **Mis dispositivos**, y cada uno tiene su propio interruptor, nombre, estilo y sonidos.
 - Si Windows no dice qué tipo de dispositivo es, sale un modelo genérico y puedes elegir el correcto.
 - No sale ninguna notificación mientras haya un programa a pantalla completa, una presentación o las horas de silencio de Windows, ni tampoco después.
-- Los ratones y teclados que se apagan para ahorrar energía no te avisan cada vez que despiertan, salvo que lo pidas en General.
+- Los ratones y teclados que se apagan para ahorrar energía no te avisan cada vez que despiertan, salvo que lo pidas en *Cuándo avisar*.
 
 Límites conocidos: los ajustes aún no funcionan con lectores de pantalla, aunque el teclado llega a todo. No se ha probado en Windows para ARM.
 
