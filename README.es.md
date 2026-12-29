@@ -41,37 +41,37 @@ mientras no hay una notificación. Los modelos y los sonidos se calculan con có
 
 ## Cuatro estilos
 
-<div align="center"><img src="assets/es/styles.gif" width="836" alt="Los mismos aparatos en Premium, Retro, Arcilla y Holograma, en movimiento"></div>
+<div align="center"><img src="assets/es/styles.gif" width="836" alt="Los mismos dispositivos en Premium, Retro, Arcilla y Holograma, en movimiento"></div>
 
-Elige uno para todos los aparatos, para un tipo de aparato o solo para uno de los tuyos.
+Elige uno para todos los dispositivos, para un tipo de dispositivo o solo para uno de los tuyos.
 
 ### Premium: materiales reales
 
-<img src="assets/es/devices-premium.png" alt="Los 15 aparatos en el estilo Premium">
+<img src="assets/es/devices-premium.png" alt="Los 15 dispositivos en el estilo Premium">
 
 <details><summary>Sus ajustes</summary><br><img src="assets/es/settings-premium.png" alt="Los ajustes con Premium elegido"></details>
 
 ### Retro: como una consola antigua
 
-<img src="assets/es/devices-retro.png" alt="Los 15 aparatos en el estilo Retro">
+<img src="assets/es/devices-retro.png" alt="Los 15 dispositivos en el estilo Retro">
 
 <details><summary>Sus ajustes</summary><br><img src="assets/es/settings-retro.png" alt="Los ajustes con Retro elegido"></details>
 
 ### Arcilla: suave y mate
 
-<img src="assets/es/devices-clay.png" alt="Los 15 aparatos en el estilo Arcilla">
+<img src="assets/es/devices-clay.png" alt="Los 15 dispositivos en el estilo Arcilla">
 
 <details><summary>Sus ajustes</summary><br><img src="assets/es/settings-clay.png" alt="Los ajustes con Arcilla elegido"></details>
 
 ### Holograma: líneas de luz
 
-<img src="assets/es/devices-hologram.png" alt="Los 15 aparatos en el estilo Holograma">
+<img src="assets/es/devices-hologram.png" alt="Los 15 dispositivos en el estilo Holograma">
 
 <details><summary>Sus ajustes</summary><br><img src="assets/es/settings-hologram.png" alt="Los ajustes con Holograma elegido"></details>
 
 ## Fondos y tamaños
 
-Claro, oscuro, negro, cristal o sin fondo: solo el aparato y su texto. *Automático* sigue a rustyfiles o a Windows. El cristal curva y esmerila lo que hay
+Claro, oscuro, negro, cristal o sin fondo: solo el dispositivo y su texto. *Automático* sigue a rustyfiles o a Windows. El cristal curva y esmerila lo que hay
 detrás de la notificación; no sale en la imagen porque Windows lo deja fuera de las capturas.
 
 <img src="assets/es/backgrounds.png" alt="Los fondos Claro, Oscuro, Negro y Sin fondo">
@@ -89,7 +89,7 @@ Cada cambio se ve al momento en una vista previa en vivo.
 | | |
 |---|---|
 | <img src="assets/es/settings-position.png" alt="Posición"> **Posición**: seis lugares, o arrastra la notificación al tuyo | <img src="assets/es/settings-sounds.png" alt="Sonidos"> **Sonidos**: una galería de entrada y otra de salida |
-| <img src="assets/es/settings-type.png" alt="Tipos de aparato"> **Tipos de aparato**: estilo, color y sonido para cada tipo | <img src="assets/es/settings-device.png" alt="Un aparato"> **Mis dispositivos**: nombre, modelo, estilo y sonido para cada uno |
+| <img src="assets/es/settings-type.png" alt="Tipos de dispositivo"> **Tipos de dispositivo**: estilo, color y sonido para cada tipo | <img src="assets/es/settings-device.png" alt="Un dispositivo"> **Mis dispositivos**: nombre, modelo, estilo y sonido para cada uno |
 | <img src="assets/es/introduction.png" alt="Presentación"> **La primera vez**: elige tu idioma | <img src="assets/es/settings-general.png" alt="General"> **General**: inicio, idioma, avisos de batería y animación |
 
 ## Instalar
@@ -108,11 +108,11 @@ que los borres.
 
 ## Lo que sabe y lo que no
 
-- **No usa la red**: sin telemetría, sin actualizaciones propias y sin anuncios. Los nombres de tus aparatos no salen del PC ni se escriben en el registro. El registro se puede
+- **No usa la red**: sin telemetría, sin actualizaciones propias y sin anuncios. Los nombres de tus dispositivos no salen del PC ni se escriben en el registro. El registro se puede
   leer y guardar en los ajustes, en *Registro*: ayuda cuando algo falla.
-- Sin permisos de administrador, sin controladores y sin servicios. Solo lee lo que los aparatos informan a Windows y nunca escribe en ellos.
-- La batería aparece solo si el aparato le dice a Windows cuánta queda; RustyPop nunca la adivina. Muchos aparatos con receptor inalámbrico no lo dicen.
-- Si Windows no dice qué tipo de aparato es, sale un modelo genérico y puedes elegir el correcto.
+- Sin permisos de administrador, sin controladores y sin servicios. Solo lee lo que los dispositivos informan a Windows y nunca escribe en ellos.
+- La batería aparece solo si el dispositivo le dice a Windows cuánta queda; RustyPop nunca la adivina. Muchos dispositivos con receptor inalámbrico no lo dicen.
+- Si Windows no dice qué tipo de dispositivo es, sale un modelo genérico y puedes elegir el correcto.
 - No sale ninguna notificación mientras haya un programa a pantalla completa, una presentación o las horas de silencio de Windows, ni tampoco después.
 - Los ratones y teclados que se apagan para ahorrar energía no te avisan cada vez que despiertan, salvo que lo pidas en General.
 

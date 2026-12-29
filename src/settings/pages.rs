@@ -280,7 +280,7 @@ impl Model {
 
     fn page_name(&self, page: Page) -> (&'static str, &'static str) {
         match page {
-            Page::Card => ("\u{e790}", self.t("Card")),
+            Page::Card => ("\u{e790}", self.t("Appearance")),
             Page::Place => ("\u{e7f4}", self.t("Position")),
             Page::Sounds => ("\u{e767}", self.t("Sounds")),
             Page::Kinds => ("\u{e772}", self.t("Device types")),
@@ -496,7 +496,7 @@ fn card(ui: &mut Ui, m: &mut Model) {
     if m.welcome {
         let (title, about) = (
             m.t("Welcome! Connect something, or see it now"),
-            m.t("RustyPop works in the background. When a device connects, its card appears for a few seconds."),
+            m.t("RustyPop works in the background. When a device connects, its notification appears for a few seconds."),
         );
         ui.group("", |ui| {
             let see = m.t("See a demo");
@@ -510,7 +510,7 @@ fn card(ui: &mut Ui, m: &mut Model) {
     ui.group(m.t("Background"), |ui| {
         const ALL: [CardStyle; 6] = [CardStyle::Auto, CardStyle::Glass, CardStyle::Light, CardStyle::Dark, CardStyle::Black, CardStyle::None];
         let names = [m.t("Automatic"), m.t("Glass"), m.t("Light"), m.t("Dark"), m.t("Black"), m.t("None")];
-        ui.row(m.t("What the card stands on"), m.t("Automatic follows the theme of rustyfiles or Windows."), [0.0; 2]);
+        ui.row(m.t("The notification's background"), m.t("Automatic follows the theme of rustyfiles or Windows."), [0.0; 2]);
         let at = ALL.iter().position(|s| *s == m.settings.card_style);
         let auto = if m.look.theme == crate::look::Theme::Light { 0xffffff } else { 0x1c1c20 };
         let new = ui.tiles("card style", 6, 6, 86.0, at, |ui, i, a| {
@@ -671,15 +671,15 @@ fn pad(ui: &mut Ui, m: &mut Model, a: Area) {
 }
 
 fn position(ui: &mut Ui, m: &mut Model) {
-    ui.paragraph(m.t("Drag the card on the small screen, or click one of the six places. Let go anywhere else and that is your own place."));
+    ui.paragraph(m.t("Drag the notification on the small screen, or click one of the six places. Let go anywhere else and that is your own place."));
     ui.group("", |ui| {
         let place = m.t("Place it on the real screen");
         let size = ui.button_size(place);
-        let a = ui.row(place_name(m), m.t("Where cards appear now."), size);
+        let a = ui.row(place_name(m), m.t("Where notifications appear now."), size);
         if ui.button("place", place, a, true) {
             m.ask = Some(Ask::Place);
         }
-        ui.row(m.t("With more than one monitor"), m.t("Which one shows the card."), [0.0; 2]);
+        ui.row(m.t("With more than one monitor"), m.t("Which one shows the notification."), [0.0; 2]);
         let names = [m.t("The main one"), m.t("The one with the mouse")];
         if let Some(i) = ui.chips("monitor", &names, Some((m.settings.monitor == MonitorChoice::Cursor) as usize)) {
             (m.settings.monitor, m.dirty) = ([MonitorChoice::Primary, MonitorChoice::Cursor][i], true);
@@ -689,7 +689,7 @@ fn position(ui: &mut Ui, m: &mut Model) {
 
 fn sounds(ui: &mut Ui, m: &mut Model) {
     ui.group("", |ui| {
-        if ui.toggle("sound", m.t("Sound"), m.t("A short sound with each card."), m.settings.sound) {
+        if ui.toggle("sound", m.t("Sound"), m.t("A short sound with each notification."), m.settings.sound) {
             (m.settings.sound, m.dirty) = (!m.settings.sound, true);
         }
         let a = ui.row(m.t("Volume"), &format!("{} %", m.settings.volume), [260.0, 28.0]);
@@ -740,7 +740,7 @@ fn gallery(ui: &mut Ui, m: &mut Model, leaving: bool, now: Option<Sound>, like: 
     let kind = m.subject().0;
     ui.group(title, |ui| {
         let about = if leaving && !m.settings.card_on_disconnect {
-            m.t("Only heard if you turn on the card for leaving devices, under General.")
+            m.t("Only heard if you turn on the notification for leaving devices, under General.")
         } else {
             m.t("Click one to hear it. Automatic plays chimes for earbuds and clay for the rest.")
         };
@@ -769,14 +769,14 @@ fn style_names(m: &Model) -> [&'static str; 4] {
 }
 
 fn kinds(ui: &mut Ui, m: &mut Model) {
-    ui.paragraph(m.t("Give each type its own style, color and sounds, or turn its cards off. Click one to open it."));
+    ui.paragraph(m.t("Give each type its own style, color and sounds, or turn its notifications off. Click one to open it."));
     let mut open = None;
     ui.group("", |ui| {
         ui.block(0.0);
         for (i, kind) in Kind::ALL.iter().enumerate() {
             let c = m.settings.kinds.get(kind.id());
             let about = match c {
-                Some(c) if c.show == Some(false) => m.t("Without cards"),
+                Some(c) if c.show == Some(false) => m.t("Without notifications"),
                 Some(_) => m.t("Customized"),
                 None => m.t("As for all"),
             };
@@ -828,7 +828,7 @@ fn devices(ui: &mut Ui, m: &mut Model) {
             for (i, s) in some.iter().enumerate() {
                 let (d, own) = (&s.device, m.settings.devices.get(&s.device.key));
                 let about = match (d.battery, &d.volume) {
-                    _ if own.is_some_and(|c| c.show == Some(false)) => m.t("Without cards").to_string(),
+                    _ if own.is_some_and(|c| c.show == Some(false)) => m.t("Without notifications").to_string(),
                     (Some(b), _) => format!("{} {b} %", m.t("Battery")),
                     (_, Some(v)) => v.root.trim_end_matches('\\').into(),
                     _ if own.is_some() => m.t("Customized").into(),
@@ -875,7 +875,7 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
             }
         }
         let shown = m.settings.chosen(kind.id(), if let Detail::Device(key) = d { Some(key) } else { None }).show;
-        if ui.toggle("show", m.t("Show its cards"), m.t("When it is off, it connects without a card and without a sound."), shown) {
+        if ui.toggle("show", m.t("Show its notifications"), m.t("When it is off, it connects without a notification and without a sound."), shown) {
             new.show = Some(!shown);
         }
     });
@@ -1007,10 +1007,10 @@ fn nap_at(minutes: u32) -> usize {
 fn naps(ui: &mut Ui, m: &mut Model) {
     ui.row(
         m.t("They go to sleep by themselves"),
-        m.t("Mice, keyboards and pens disconnect after a while to save their battery, and come back as soon as you touch them. So that you do not get a card each time, RustyPop only tells you when they were away for long. The same goes for any Bluetooth device that keeps losing its connection."),
+        m.t("Mice, keyboards and pens disconnect after a while to save their battery, and come back as soon as you touch them. So that you do not get a notification each time, RustyPop only tells you when they were away for long. The same goes for any Bluetooth device that keeps losing its connection."),
         [0.0; 2],
     );
-    if ui.toggle("nap", m.t("Always tell me"), m.t("A card each time they come back, even after a short sleep. Only interruptions of less than 10 seconds are left out."), m.settings.nap_always) {
+    if ui.toggle("nap", m.t("Always tell me"), m.t("A notification each time they come back, even after a short sleep. Only interruptions of less than 10 seconds are left out."), m.settings.nap_always) {
         (m.settings.nap_always, m.dirty, m.ask) = (!m.settings.nap_always, true, Some(Ask::Nap));
     }
     if m.settings.nap_always {
@@ -1018,7 +1018,7 @@ fn naps(ui: &mut Ui, m: &mut Model) {
     }
     let now = m.settings.nap_minutes;
     let time = if now % 60 == 0 { format!("{} h", now / 60) } else { format!("{now} min") };
-    let a = ui.row(m.t("Tell me if they were away for more than"), &format!("{time}. {}", m.t("If they come back sooner, no card appears.")), [260.0, 28.0]);
+    let a = ui.row(m.t("Tell me if they were away for more than"), &format!("{time}. {}", m.t("If they come back sooner, no notification appears.")), [260.0, 28.0]);
     let last = LAST_NAP as f32;
     if let Some(v) = ui.slider("naps", a, nap_at(now) as f32 / last, 1.0 / last) {
         let new = nap((v * last).round() as usize);
@@ -1036,14 +1036,14 @@ fn general(ui: &mut Ui, m: &mut Model) {
                 m.autostart = !m.autostart;
             }
         }
-        if ui.toggle("tray", m.t("Show the icon in the system tray"), m.t("It is the small RustyPop icon in the taskbar, next to the time. Cards keep appearing without it. To come back to these settings, open RustyPop again."), m.settings.tray_icon) {
+        if ui.toggle("tray", m.t("Show the icon in the system tray"), m.t("It is the small RustyPop icon in the taskbar, next to the time. Notifications keep appearing without it. To come back to these settings, open RustyPop again."), m.settings.tray_icon) {
             (m.settings.tray_icon, m.dirty, m.ask) = (!m.settings.tray_icon, true, Some(Ask::Tray));
         }
         // Without the icon there is no menu to end it from.
         if !m.settings.tray_icon {
             let quit = m.t("Quit");
             let size = ui.button_size(quit);
-            let a = ui.row(m.t("Quit RustyPop"), m.t("No more cards until you open it again."), size);
+            let a = ui.row(m.t("Quit RustyPop"), m.t("No more notifications until you open it again."), size);
             if ui.button("quit", quit, a, false) {
                 m.ask = Some(Ask::Quit);
             }
@@ -1079,7 +1079,7 @@ fn general(ui: &mut Ui, m: &mut Model) {
     ui.group(m.t("About"), |ui| {
         ui.row(
             concat!("RustyPop ", env!("CARGO_PKG_VERSION")),
-            m.t("It never uses the internet. The names of your devices stay on this PC. The glass background looks at the screen behind the card only to draw it: nothing is kept."),
+            m.t("It never uses the internet. The names of your devices stay on this PC. The glass background looks at the screen behind the notification only to draw it: nothing is kept."),
             [0.0; 2],
         );
     });

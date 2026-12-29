@@ -204,7 +204,7 @@ pub fn show_demo(stage: &mut Stage, kind: Kind, key: Option<&str>, file: Option<
 
 /// The card the user drags to where cards shall appear. The place is saved.
 pub fn place(stage: &mut Stage, file: &Path, look: &Look, lang: Lang) -> Result<(), String> {
-    let content = Content { title: lang.t("Drag me anywhere").into(), state: lang.t("Cards will appear here").into(), level: None };
+    let content = Content { title: lang.t("Drag me anywhere").into(), state: lang.t("Notifications will appear here").into(), level: None };
     let settings = config::load(file).settings;
     let order = Order { kind: Kind::Generic, model_style: settings.model_style, tone: None, content, settings, look: look.clone(), placing: true, sound: None, leaving: false, opens: None };
     if let Ending::Placed(at) = stage.show(&order, &|| None)? {

@@ -91,7 +91,7 @@ fn lines(lang: Lang) -> Vec<Option<(Option<Command>, String)>> {
                 None => t("Paused"),
             };
             out.push(Some((None, says)));
-            out.push(Some((Some(Command::Resume), t("Show cards again"))));
+            out.push(Some((Some(Command::Resume), t("Show notifications again"))));
         }
         None => {
             out.push(Some((Some(Command::PauseHour), t("Pause for 1 hour"))));
