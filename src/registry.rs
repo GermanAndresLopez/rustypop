@@ -1,8 +1,8 @@
-//! The few registry values we read, write or remove, all under HKEY_CURRENT_USER.
+//! The few registry values we read, write or remove: all under HKEY_CURRENT_USER, except for the number of Windows, which is only read.
 
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RegSetKeyValueW, RRF_RT_ANY, RRF_RT_REG_DWORD, RegDeleteKeyValueW, RegGetValueW};
-use windows::core::{HSTRING, Result};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegSetKeyValueW, RRF_RT_ANY, RRF_RT_REG_DWORD, RegDeleteKeyValueW, RegGetValueW};
+use windows::core::{HSTRING, Result, w};
 
 pub fn dword(key: &str, name: &str) -> Option<u32> {
     let (mut value, mut len) = (0u32, 4u32);
@@ -21,6 +21,16 @@ pub fn first_byte(key: &str, name: &str) -> Option<u8> {
         RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_BINARY, None, Some(value.as_mut_ptr().cast()), Some(&mut len))
     };
     (r == ERROR_SUCCESS && len > 0).then_some(value[0])
+}
+
+/// The build of Windows, as "19045".
+pub fn windows_build() -> Option<String> {
+    let (mut value, mut len) = ([0u16; 16], 32u32);
+    // SAFETY: the strings outlive the call, and `value` has as many bytes as `len` says.
+    let r = unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), w!("CurrentBuildNumber"), RRF_RT_REG_SZ, None, Some(value.as_mut_ptr().cast()), Some(&mut len))
+    };
+    (r == ERROR_SUCCESS).then(|| value.iter().take_while(|c| **c != 0).filter_map(|c| char::from_u32(*c as u32)).collect())
 }
 
 pub fn write(key: &str, name: &str, text: &str) -> Result<()> {

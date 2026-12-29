@@ -235,7 +235,7 @@ fn try_tools(args: &args::Args) -> Result<(), String> {
     if args.render.as_deref() == Some("settings") {
         let out = args.out.as_ref().ok_or("--render needs --out <file.png>")?;
         let (page, open) = args.page.as_deref().map_or(("card", false), |p| p.strip_suffix("+").map_or((p, false), |p| (p, true)));
-        let page = settings::Page::named(page).ok_or("--page: card, place, sounds, kinds, devices or general, with a + for what is behind it")?;
+        let page = settings::Page::named(page).ok_or("--page: card, place, sounds, kinds, devices, general or log, with a + for what is behind it")?;
         let mut look = Look::of_windows(args.theme.as_deref());
         if args.theme.is_none() && let Read::Look(l) = look::read(std::env::var_os("RUSTYFILES_LOOK").map(PathBuf::from).as_deref()) {
             look = l;

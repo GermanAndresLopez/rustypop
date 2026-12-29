@@ -106,7 +106,8 @@ que los borres.
 
 ## Lo que sabe y lo que no
 
-- **No usa la red**: sin telemetría, sin actualizaciones propias y sin anuncios. Los nombres de tus aparatos no salen del PC ni se escriben en el registro.
+- **No usa la red**: sin telemetría, sin actualizaciones propias y sin anuncios. Los nombres de tus aparatos no salen del PC ni se escriben en el registro. El registro se puede
+  leer y guardar en los ajustes, en *Registro*: ayuda cuando algo falla.
 - Sin permisos de administrador, sin controladores y sin servicios. Solo lee lo que los aparatos informan a Windows y nunca escribe en ellos.
 - La batería aparece solo si el aparato le dice a Windows cuánta queda; RustyPop nunca la adivina. Muchos aparatos con receptor inalámbrico no lo dicen.
 - Si Windows no dice qué tipo de aparato es, sale un modelo genérico y puedes elegir el correcto.

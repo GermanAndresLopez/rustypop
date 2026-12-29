@@ -14,6 +14,7 @@ use crate::devices::{Device, Seen};
 use crate::lang::Lang;
 use crate::look::{Color, Look};
 use crate::sound::Player;
+use crate::{child, logging, paths};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -23,14 +24,15 @@ pub enum Page {
     Kinds,
     Devices,
     General,
+    Log,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [Page::Card, Page::Place, Page::Sounds, Page::Kinds, Page::Devices, Page::General];
+    pub const ALL: [Page; 7] = [Page::Card, Page::Place, Page::Sounds, Page::Kinds, Page::Devices, Page::General, Page::Log];
 
     /// For `--page`.
     pub fn named(name: &str) -> Option<Page> {
-        let names = ["card", "place", "sounds", "kinds", "devices", "general"];
+        let names = ["card", "place", "sounds", "kinds", "devices", "general", "log"];
         names.iter().position(|n| *n == name).map(|i| Page::ALL[i])
     }
 }
@@ -78,6 +80,12 @@ pub struct Model {
     pub dirty: bool,
     /// The last saving did not work.
     pub failed: bool,
+    /// The last lines of the log, the newest first, read when its page is opened.
+    pub log: Vec<String>,
+    /// Of those only warnings and errors.
+    pub problems: bool,
+    /// The name of the copy that was saved, or that it could not be.
+    pub copied: Option<Result<String, ()>>,
     /// The preview shall play.
     pub replay: bool,
     /// Where the field for a device's name is, while there is one.
@@ -148,7 +156,19 @@ impl Model {
     }
 
     pub fn go(&mut self, page: Page) {
-        (self.page, self.detail) = (page, None);
+        (self.page, self.detail, self.copied) = (page, None, None);
+        self.read_log();
+    }
+
+    /// What was written since then belongs to the page too.
+    pub fn read_log(&mut self) {
+        if let (Page::Log, Some(dir)) = (self.page, self.folder()) {
+            self.log = logging::latest(&dir, ENTRIES);
+        }
+    }
+
+    fn folder(&self) -> Option<PathBuf> {
+        Some(self.file.as_ref()?.parent()?.into())
     }
 
     fn open(&mut self, detail: Detail) {
@@ -266,6 +286,7 @@ impl Model {
             Page::Kinds => ("\u{e772}", self.t("Device types")),
             Page::Devices => ("\u{e702}", self.t("My devices")),
             Page::General => ("\u{e713}", self.t("General")),
+            Page::Log => ("\u{e8a5}", self.t("Log")),
         }
     }
 }
@@ -308,6 +329,7 @@ pub fn window(ui: &mut Ui, m: &mut Model, size: [f32; 2], stage: impl FnOnce(&mu
                 Page::Kinds => kinds(ui, m),
                 Page::Devices => devices(ui, m),
                 Page::General => general(ui, m),
+                Page::Log => log(ui, m),
             },
         }
     });
@@ -902,6 +924,73 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
     }
 }
 
+/// How many lines of the log its page shows.
+const ENTRIES: usize = 200;
+
+/// 2 for an error in the log, 1 for a warning, 0 for the rest. What the glass says of how it looks at the screen comes with every card, as
+/// a warning, and is none.
+fn weight(line: &str) -> u8 {
+    let mut words = line.split_whitespace().skip(2);
+    match (words.next(), words.next()) {
+        (Some("ERROR"), _) => 2,
+        (Some("WARN"), Some(who)) if who != "glass:" => 1,
+        _ => 0,
+    }
+}
+
+fn log(ui: &mut Ui, m: &mut Model) {
+    ui.group("", |ui| {
+        ui.row(m.t("What this is for"), m.t("RustyPop writes down here what it does and what goes wrong. If something fails, save a copy and send it to whoever develops RustyPop, with a few words on what happened: it helps to find the fault and to make the program better. It holds neither the names of your devices nor their Bluetooth addresses, and it does not leave this PC unless you send it."), [0.0; 2]);
+        let save = m.t("Save");
+        let size = ui.button_size(save);
+        let about = match &m.copied {
+            None => m.t("It goes into your Downloads folder, which then opens.").into(),
+            Some(Ok(name)) => format!("{} {name}", m.t("Saved in Downloads:")),
+            Some(Err(())) => m.t("The copy could not be saved. Is the disk full?").into(),
+        };
+        let a = ui.row(m.t("Save a copy"), &about, size);
+        if ui.button("save log", save, a, true)
+            && let Some(dir) = m.folder()
+        {
+            let copy = paths::downloads().ok_or_else(|| std::io::ErrorKind::NotFound.into()).and_then(|to| logging::save_copy(&dir, &to));
+            m.copied = Some(match copy {
+                Ok(path) => {
+                    child::show_file(&path);
+                    Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+                }
+                Err(e) => {
+                    log::error!("the log cannot be copied: {e}");
+                    Err(())
+                }
+            });
+            ui.again = true;
+        }
+        let open = m.t("Open");
+        let size = ui.button_size(open);
+        let a = ui.row(m.t("Open the file"), m.t("In Notepad, to read or copy all of it."), size);
+        if ui.button("open log", open, a, false)
+            && let Some(dir) = m.folder()
+        {
+            child::read_file(&logging::file(&dir));
+        }
+    });
+    ui.group(m.t("The latest entries"), |ui| {
+        ui.row("", m.t("The newest is at the top."), [0.0; 2]);
+        if let Some(i) = ui.chips("problems", &[m.t("Everything"), m.t("Only problems")], Some(m.problems as usize)) {
+            m.problems = i == 1;
+            ui.again = true;
+        }
+        let c = ui.colors;
+        let lines: Vec<(&str, Color)> = m.log.iter().map(|l| (l.as_str(), match weight(l) { 2 => c.danger, 1 => c.text, _ => c.soft })).collect();
+        let shown: Vec<_> = lines.into_iter().filter(|(l, _)| !m.problems || weight(l) > 0).collect();
+        if shown.is_empty() {
+            ui.row("", m.t("There is nothing here."), [0.0; 2]);
+        } else {
+            ui.entries(shown.into_iter());
+        }
+    });
+}
+
 /// How long mice and keyboards may sleep, in minutes: a few short times, then whole hours up to a day.
 const NAPS: [u32; 5] = [5, 10, 15, 30, 45];
 const LAST_NAP: usize = NAPS.len() + 23;
@@ -1016,11 +1105,20 @@ pub mod tests {
             player: Player::default(),
             dirty: false,
             failed: false,
+            log: vec![],
+            problems: false,
+            copied: None,
             replay: false,
             field: None,
             ask: None,
             work: [1536.0, 824.0],
         }
+    }
+
+    #[test]
+    fn only_what_went_wrong_is_a_problem() {
+        let weights = ["ERROR no", "WARN  hm", "WARN  glass: screen capture", "INFO  ERROR", ""].map(|l| weight(&format!("2026-12-29 13:20:24 {l}")));
+        assert_eq!(weights, [2, 1, 0, 0, 0]);
     }
 
     #[test]

@@ -580,6 +580,16 @@ impl Ui {
         a
     }
 
+    /// Many short texts below each other, without lines between them.
+    pub fn entries<'a>(&mut self, all: impl Iterator<Item = (&'a str, Color)>) {
+        self.divide();
+        self.y += 12.0;
+        for (text, c) in all {
+            self.y += self.text(text, SMALL.wrapped(), self.x + PAD, self.y, self.w - 2.0 * PAD, c) + 6.0;
+        }
+        self.y += 8.0;
+    }
+
     pub fn paragraph(&mut self, text: &str) {
         let h = self.text(text, SMALL.wrapped(), self.x + 4.0, self.y, self.w - 8.0, self.colors.soft);
         self.y += h + 18.0;

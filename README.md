@@ -105,7 +105,8 @@ you delete them.
 
 ## What it knows, and what it does not
 
-- **No network**: no telemetry, no updates of its own, no ads. The names of your devices never leave your PC and are not written to the log.
+- **No network**: no telemetry, no updates of its own, no ads. The names of your devices never leave your PC and are not written to the log. You can read the log and save
+  a copy of it in the settings, under *Log*: it helps when something fails.
 - No administrator rights, no drivers, no services. It only reads what devices report to Windows and never writes to them.
 - A battery appears only when the device tells Windows how much is left; RustyPop never guesses. Many devices with a wireless receiver do not tell.
 - When Windows does not say what kind of device it is, a generic model is shown, and you can choose the right one.

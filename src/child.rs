@@ -307,6 +307,24 @@ pub fn show_order(o: &Order, update: &dyn Fn() -> Option<Content>) -> windows::c
     show(&Showing { kind: o.kind, model_style: o.model_style, tone: o.tone, content: &o.content, update, settings: &o.settings, look: &o.look, placing: o.placing })
 }
 
+/// Shows a file in its folder.
+pub fn show_file(path: &std::path::Path) {
+    run(w!("explorer.exe"), &format!("/select,\"{}\"", path.display()));
+}
+
+/// Opens a text in Windows' own editor: a .log may belong to no program at all.
+pub fn read_file(path: &std::path::Path) {
+    run(w!("notepad.exe"), &format!("\"{}\"", path.display()));
+}
+
+fn run(program: PCWSTR, with: &str) {
+    // SAFETY: the strings are terminated and outlive the call.
+    let r = unsafe { ShellExecuteW(None, w!("open"), program, &HSTRING::from(with), PCWSTR::null(), SW_SHOWNORMAL) };
+    if r.0 as usize <= 32 {
+        log::warn!("the log could not be shown ({})", r.0 as usize);
+    }
+}
+
 fn open(what: &str) {
     // SAFETY: the strings are terminated and outlive the call.
     let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(what), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };

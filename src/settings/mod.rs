@@ -506,6 +506,9 @@ fn model(start: Start, settings: Settings, seen: Vec<Seen>, monitor: &Monitor) -
         player: Player::default(),
         dirty: false,
         failed: false,
+        log: vec![],
+        problems: false,
+        copied: None,
         replay: false,
         field: None,
         ask: None,
@@ -727,6 +730,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
         WM_ACTIVATE if wp.0 & 0xffff != 0 => drop(with(|p| {
             // It may have been switched off in Windows' settings meanwhile.
             (p.m.autostart, p.due) = (autostart::is_on(autostart::name()), true);
+            p.m.read_log();
         })),
         // SAFETY: our own window.
         WM_FRONT => unsafe {
@@ -772,6 +776,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
 pub fn picture(page: Page, detail: bool, start: Start, settings: Settings, scale: f32, scroll: f32, out: &Path) -> Result<()> {
     let mut m = model(start, settings, made_up_devices(), &Monitor { work: RECT { right: 1920, bottom: 1032, ..Default::default() }, dpi: 96 });
     m.page = page;
+    m.log = ["13:20:24 INFO  a card was shown: 264 frames in 4.4 s", "13:20:19 INFO  arrived: usb (Volume), battery not known", "13:13:53 WARN  the settings could not be drawn: 0x887A0005", "13:13:30 ERROR the log cannot be copied", "13:12:02 INFO  RustyPop 0.1.0 starts (language: es)"].map(|l| format!("2026-12-29 {l}")).into();
     m.detail = detail.then(|| if page == Page::Kinds { pages::Detail::Kind(Kind::Headset) } else { pages::Detail::Device("1".into()) });
     let size = SIZE.map(|v| (v * scale) as u32);
     let mut panel = Panel::new(m, None, size, scale, true, Box::new(|_| {}))?;
