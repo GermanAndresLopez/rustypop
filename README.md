@@ -21,6 +21,13 @@ It also warns you when a battery runs low and, if you want, tells you when a dev
 
 RustyPop is an add-on for [rustyfiles](https://github.com/gelenmedya/rustyfiles) and follows its look. It also works alone.
 
+## New in 0.1.1
+
+<img src="assets/en/new-devices.png" alt="The seven new devices: monitor, printer, scanner, drawing tablet, steering wheel, wired headphones and SD card">
+
+Seven more types of device, 22 in all. You decide when it tells you, each device has a switch of its own, and the settings explain themselves with drawings.
+There is a new icon, and Korean. Version 0.1.1 is not released yet: until then the download is 0.1.0. [Everything that changed](CHANGELOG.md).
+
 ## Written in Rust, light on your PC
 
 RustyPop is native Rust that talks to Windows directly: no web view, no Electron, no .NET, nothing to install beside it. The 3D is drawn by the
@@ -28,7 +35,7 @@ program's own renderer on Direct3D 11.
 
 | | Measured |
 |---|---|
-| Waiting in the system tray | **4.5 MB** of memory, **0 ms of processor time in 20 s** |
+| Waiting in the system tray | **4.6 MB** of memory, **0 ms of processor time in 20 s** |
 | While a notification is shown | up to 40 MB more with the glass background, 21 MB with a plain one; about 3 % of the processor and 15 % of the integrated graphics, up to 60 frames per second |
 | After the notification | back to 5 MB: the notification is a process of its own that ends |
 | While the settings are open | up to 44 MB more, no processor time when nothing moves |

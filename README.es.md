@@ -21,6 +21,13 @@ También te avisa cuando queda poca batería y, si quieres, cuando un dispositiv
 
 RustyPop es un complemento de [rustyfiles](https://github.com/gelenmedya/rustyfiles) y sigue su aspecto. También funciona solo.
 
+## Novedades de la 0.1.1
+
+<img src="assets/es/new-devices.png" alt="Los siete dispositivos nuevos: monitor, impresora, escáner, tableta gráfica, volante, audífonos con cable y tarjeta SD">
+
+Siete tipos de dispositivo más, 22 en total. Tú decides cuándo te avisa, cada dispositivo tiene su propio interruptor y los ajustes se explican con dibujos.
+Hay un icono nuevo, y coreano. La versión 0.1.1 aún no está publicada: hasta entonces se descarga la 0.1.0. [Todo lo que cambió](CHANGELOG.es.md).
+
 ## Hecho en Rust y ligero para tu PC
 
 RustyPop es Rust nativo que habla directamente con Windows: sin navegador incrustado, sin Electron, sin .NET y sin nada más que instalar. El 3D lo
@@ -28,7 +35,7 @@ dibuja su propio motor sobre Direct3D 11.
 
 | | Medido |
 |---|---|
-| Esperando en la bandeja del sistema | **4,5 MB** de memoria, **0 ms de procesador en 20 s** |
+| Esperando en la bandeja del sistema | **4,6 MB** de memoria, **0 ms de procesador en 20 s** |
 | Mientras se ve una notificación | hasta 40 MB más con el fondo de cristal y 21 MB con uno liso; cerca del 3 % del procesador y el 15 % de la gráfica integrada, hasta 60 cuadros por segundo |
 | Después de la notificación | vuelve a 5 MB: la notificación es un proceso aparte que termina |
 | Con los ajustes abiertos | hasta 44 MB más, sin gastar procesador si nada se mueve |

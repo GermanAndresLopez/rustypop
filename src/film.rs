@@ -267,6 +267,21 @@ fn pictures(to: &Path, lang: Lang) -> Result<()> {
         sheet.png(&to.join(format!("devices-{}.png", name.to_lowercase())))?;
     }
 
+    // What came with 0.1.1: four above, three below.
+    let new = [Kind::Monitor, Kind::Printer, Kind::Scanner, Kind::Drawing, Kind::Wheel, Kind::Wired, Kind::Sd];
+    let [w, h] = Layout::new(CardSize::Large, false, 1.0).size.map(|v| (v * 0.62) as i32 + 18);
+    let mut sheet = Sheet::desktop([(w * 4 + 30) as usize, (h * 2 + 30) as usize], 0);
+    for (i, kind) in new.into_iter().enumerate() {
+        let row = i as i32 / 4;
+        let at = [24 + i as i32 % 4 * w + row * w / 2, 24 + row * h];
+        let actor = Actor::new(&gpu, &Role { card: CardStyle::Glass, size: CardSize::Large, scale: 0.62, ..role(kind, ModelStyle::Premium, Content { level: None, ..say(kind) }) }, &look)?;
+        if let Some((glass, size)) = actor.glass(&sheet, at, 0.62, &look) {
+            sheet.lay(&glass, size, at, 1.0);
+        }
+        actor.play(&gpu, &mut sheet, at, FINAL, 1.0)?;
+    }
+    sheet.png(&to.join("new-devices.png"))?;
+
     // The backgrounds.
     let grounds = [(CardStyle::Glass, "Glass"), (CardStyle::Auto, "Automatic"), (CardStyle::Light, "Light"), (CardStyle::Dark, "Dark"), (CardStyle::Black, "Black"), (CardStyle::None, "None")];
     let [w, h] = step(0.9);
