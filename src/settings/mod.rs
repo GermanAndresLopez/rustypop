@@ -797,6 +797,7 @@ fn made_up_devices() -> Vec<Seen> {
         of("1", "Wireless Controller", Kind::Gamepad, true, Some(70)),
         of("2", "Travel Mouse", Kind::Mouse, true, None),
         of("3", "Buds", Kind::Buds, false, None),
+        of("5", "Buds", Kind::Buds, false, None),
         of("4", "Phone", Kind::Phone, false, None),
     ]
 }

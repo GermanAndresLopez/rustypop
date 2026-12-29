@@ -146,6 +146,11 @@ impl Detector {
         let _ = self.0.send(Message::Suspending);
     }
 
+    /// A disk was put into a drive that stays, such as a memory card into its slot, or taken out.
+    pub fn volumes_changed(&self) {
+        let _ = self.0.send(Message::Plugged);
+    }
+
     /// The PC woke up.
     pub fn resumed(&self) {
         let _ = self.0.send(Message::Resumed);

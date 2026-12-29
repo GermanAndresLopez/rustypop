@@ -19,9 +19,14 @@ pub struct Facts {
     /// One of its parts is a game controller, or a pen.
     pub gamepad: bool,
     pub pen: bool,
-    /// It is a screen, or it prints.
+    /// It is a screen, it prints, or it scans.
     pub monitor: bool,
     pub printer: bool,
+    pub scanner: bool,
+    /// A reader for memory cards; a memory card in one; something in the socket for headphones.
+    pub reader: bool,
+    pub card: bool,
+    pub jack: bool,
     /// It offers what only phones and tablets with Android do.
     pub phone: bool,
     /// A disk that Windows does not call removable, or a fast one.
@@ -80,6 +85,7 @@ fn by_class((major, minor): (u32, u32), f: &Facts) -> Option<Kind> {
             _ => None,
         },
         6 if minor & 32 != 0 => Some(Kind::Printer),
+        6 if minor & 16 != 0 => Some(Kind::Scanner),
         6 if minor & 8 != 0 => Some(Kind::Webcam),
         6 if minor & 4 != 0 => Some(Kind::Monitor),
         7 if minor == 1 => Some(Kind::Watch),
@@ -125,6 +131,13 @@ fn by_category(category: &str, f: &Facts) -> Option<Kind> {
 
 fn by_interfaces(f: &Facts) -> Option<Kind> {
     let has = |c: &str| f.classes.iter().any(|x| x.eq_ignore_ascii_case(c));
+    let named = f.name.as_deref().and_then(by_name);
+    if f.jack {
+        return Some(Kind::Wired);
+    }
+    if f.card {
+        return Some(Kind::Sd);
+    }
     // They may bring a scanner, a card slot, speakers or a network of their own.
     if f.printer {
         return Some(Kind::Printer);
@@ -132,11 +145,20 @@ fn by_interfaces(f: &Facts) -> Option<Kind> {
     if f.monitor {
         return Some(Kind::Monitor);
     }
+    if f.scanner {
+        return Some(Kind::Scanner);
+    }
+    // The card in it is told of by itself.
+    if f.reader {
+        return Some(Kind::Generic);
+    }
     if has("DiskDrive") {
         return Some(if f.fixed_disk { Kind::Ssd } else { Kind::Usb });
     }
     if f.gamepad || has("XnaComposite") || has("XboxComposite") {
-        return Some(Kind::Gamepad);
+        // For Windows a steering wheel is a game controller like any other.
+        let wheel = named == Some(Kind::Wheel) || f.name.as_deref().is_some_and(|n| n.to_lowercase().contains("wheel"));
+        return Some(if wheel { Kind::Wheel } else { Kind::Gamepad });
     }
     if !f.phone && (has("Camera") || has("Image")) {
         return Some(Kind::Webcam);
@@ -153,8 +175,9 @@ fn by_interfaces(f: &Facts) -> Option<Kind> {
         (false, true) => return Some(Kind::Microphone),
         _ => {}
     }
-    if f.pen {
-        return Some(Kind::Pen);
+    // What has a pen and hangs on a cable is a tablet to draw on. Some only say that they are a mouse and a keyboard.
+    if f.pen || named == Some(Kind::Drawing) {
+        return Some(Kind::Drawing);
     }
     // Many mice also are a small keyboard and the other way round: the first interface is what the thing is.
     f.classes.iter().find_map(|c| match c.as_str() {
@@ -169,6 +192,8 @@ fn by_name(name: &str) -> Option<Kind> {
     const WORDS: &[(&str, Kind)] = &[
         ("earbud", Kind::Buds), ("airpods max", Kind::Headset), ("airpod", Kind::Buds), ("buds", Kind::Buds), ("earphone", Kind::Buds), ("freebuds", Kind::Buds), ("tws", Kind::Buds),
         ("in-ear", Kind::Buds), ("headphone", Kind::Headset), ("headset", Kind::Headset), ("auricular", Kind::Headset), ("diadema", Kind::Headset),
+        ("barcode", Kind::Generic), ("scanner", Kind::Scanner), ("esc\u{e1}ner", Kind::Scanner), ("scanjet", Kind::Scanner), ("racing wheel", Kind::Wheel), ("steering", Kind::Wheel), ("driving force", Kind::Wheel), ("volante", Kind::Wheel),
+        ("drawing tablet", Kind::Drawing), ("pen tablet", Kind::Drawing), ("graphics tablet", Kind::Drawing), ("wacom", Kind::Drawing), ("intuos", Kind::Drawing), ("huion", Kind::Drawing), ("xp-pen", Kind::Drawing), ("gaomon", Kind::Drawing),
         ("microphone", Kind::Microphone), ("micr\u{f3}fono", Kind::Microphone), ("speaker", Kind::Speaker), ("soundbar", Kind::Speaker), ("altavoz", Kind::Speaker), ("parlante", Kind::Speaker),
         ("keyboard", Kind::Keyboard), ("teclado", Kind::Keyboard), ("mouse", Kind::Mouse), ("rat\u{f3}n", Kind::Mouse), ("trackball", Kind::Mouse),
         ("controller", Kind::Gamepad), ("gamepad", Kind::Gamepad), ("joystick", Kind::Gamepad), ("webcam", Kind::Webcam), ("camera", Kind::Webcam), ("stylus", Kind::Pen),
@@ -219,6 +244,22 @@ mod tests {
         assert_eq!(classify(&Facts { records: true, ..nodes(&["MEDIA"]) }, None).0, Kind::Microphone);
         assert_eq!(classify(&Facts { plays: true, records: true, ..nodes(&["MEDIA"]) }, None).0, Kind::Headset);
         assert_eq!(classify(&Facts { gamepad: true, ..nodes(&["HIDClass"]) }, None).0, Kind::Gamepad);
+    }
+
+    #[test]
+    fn what_has_a_model_of_its_own_since_0_1_1() {
+        let of = |f: Facts| classify(&f, None).0;
+        assert_eq!(of(Facts { gamepad: true, name: Some("G Racing Wheel".into()), ..nodes(&["HIDClass"]) }), Kind::Wheel);
+        assert_eq!(of(Facts { gamepad: true, name: Some("Driving Force".into()), ..nodes(&["HIDClass"]) }), Kind::Wheel);
+        assert_eq!(of(Facts { name: Some("Wheel Mouse".into()), ..nodes(&["Mouse"]) }), Kind::Mouse);
+        assert_eq!(of(Facts { pen: true, ..nodes(&["Mouse", "HIDClass"]) }), Kind::Drawing);
+        assert_eq!(of(Facts { name: Some("Pen Tablet M".into()), ..nodes(&["Mouse", "Keyboard"]) }), Kind::Drawing);
+        assert_eq!(of(Facts { scanner: true, ..nodes(&["Image"]) }), Kind::Scanner);
+        assert_eq!(of(Facts { scanner: true, printer: true, ..nodes(&["Image"]) }), Kind::Printer);
+        assert_eq!(of(nodes(&["Image"])), Kind::Webcam);
+        assert_eq!(of(Facts { reader: true, ..nodes(&["DiskDrive"]) }), Kind::Generic);
+        assert_eq!((of(Facts { card: true, ..Facts::default() }), of(Facts { jack: true, ..Facts::default() })), (Kind::Sd, Kind::Wired));
+        assert_eq!((of(named("Barcode Scanner")), of(named("Photo Scanner"))), (Kind::Generic, Kind::Scanner));
     }
 
     #[test]

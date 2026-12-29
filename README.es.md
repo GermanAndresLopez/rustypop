@@ -47,25 +47,25 @@ Elige uno para todos los dispositivos, para un tipo de dispositivo o solo para u
 
 ### Premium: materiales reales
 
-<img src="assets/es/devices-premium.png" alt="Los 17 dispositivos en el estilo Premium">
+<img src="assets/es/devices-premium.png" alt="Los 22 dispositivos en el estilo Premium">
 
 <details><summary>Sus ajustes</summary><br><img src="assets/es/settings-premium.png" alt="Los ajustes con Premium elegido"></details>
 
 ### Retro: como una consola antigua
 
-<img src="assets/es/devices-retro.png" alt="Los 17 dispositivos en el estilo Retro">
+<img src="assets/es/devices-retro.png" alt="Los 22 dispositivos en el estilo Retro">
 
 <details><summary>Sus ajustes</summary><br><img src="assets/es/settings-retro.png" alt="Los ajustes con Retro elegido"></details>
 
 ### Arcilla: suave y mate
 
-<img src="assets/es/devices-clay.png" alt="Los 17 dispositivos en el estilo Arcilla">
+<img src="assets/es/devices-clay.png" alt="Los 22 dispositivos en el estilo Arcilla">
 
 <details><summary>Sus ajustes</summary><br><img src="assets/es/settings-clay.png" alt="Los ajustes con Arcilla elegido"></details>
 
 ### Holograma: líneas de luz
 
-<img src="assets/es/devices-hologram.png" alt="Los 17 dispositivos en el estilo Holograma">
+<img src="assets/es/devices-hologram.png" alt="Los 22 dispositivos en el estilo Holograma">
 
 <details><summary>Sus ajustes</summary><br><img src="assets/es/settings-hologram.png" alt="Los ajustes con Holograma elegido"></details>
 
@@ -113,6 +113,8 @@ que los borres.
 - Sin permisos de administrador, sin controladores y sin servicios. Solo lee lo que los dispositivos informan a Windows y nunca escribe en ellos.
 - La batería aparece solo si el dispositivo le dice a Windows cuánta queda; RustyPop nunca la adivina. Muchos dispositivos con receptor inalámbrico no lo dicen.
 - Las impresoras y los adaptadores de red se avisan si se conectan por cable. Las impresoras de red, los concentradores USB y lo que va dentro del PC, no.
+- Los audífonos con cable se avisan si Windows nota que hay algo en el conector; no dice cuáles son, así que todos comparten sus ajustes. Las tarjetas de memoria se avisan cuando reciben una letra de unidad.
+- Dos dispositivos con el mismo nombre salen numerados en **Mis dispositivos**, y cada uno tiene su propio interruptor, nombre, estilo y sonidos.
 - Si Windows no dice qué tipo de dispositivo es, sale un modelo genérico y puedes elegir el correcto.
 - No sale ninguna notificación mientras haya un programa a pantalla completa, una presentación o las horas de silencio de Windows, ni tampoco después.
 - Los ratones y teclados que se apagan para ahorrar energía no te avisan cada vez que despiertan, salvo que lo pidas en General.

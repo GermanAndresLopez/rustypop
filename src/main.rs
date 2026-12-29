@@ -37,7 +37,7 @@ use windows::Win32::UI::Shell::NIN_SELECT;
 use windows::Win32::UI::WindowsAndMessaging::{
     PBT_APMSUSPEND, RegisterWindowMessageW, WM_CONTEXTMENU,
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage,
-    PBT_APMRESUMEAUTOMATIC, WM_APP, WM_CLOSE, WM_DESTROY, WM_POWERBROADCAST, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE, PBT_APMRESUMEAUTOMATIC, WM_APP, WM_CLOSE, WM_DEVICECHANGE, WM_DESTROY, WM_POWERBROADCAST, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::w;
 
@@ -512,6 +512,11 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         WM_DEVICES => {
             with_app(|a| a.panel.iter_mut().for_each(child::Panel::devices_changed));
             show_cards();
+        }
+        // Windows says it to every window. The rest of what it says so, the detector hears by itself.
+        WM_DEVICECHANGE if matches!(wp.0 as u32, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE) => {
+            with_app(|a| a.detector.iter().for_each(devices::Detector::volumes_changed));
+            return LRESULT(1);
         }
         WM_POWERBROADCAST => {
             match wp.0 as u32 {

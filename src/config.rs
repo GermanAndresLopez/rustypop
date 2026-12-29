@@ -147,6 +147,18 @@ pub struct Choice {
     /// Only for one device: the settings leave it out of their list while it is not connected.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Only for one device: what it called itself and what it was taken for, to know it in the list while it is not connected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen_kind: Option<String>,
+}
+
+impl Choice {
+    /// Nothing was chosen.
+    pub fn is_empty(&self) -> bool {
+        *self == Choice { seen_name: self.seen_name.clone(), seen_kind: self.seen_kind.clone(), ..Choice::default() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

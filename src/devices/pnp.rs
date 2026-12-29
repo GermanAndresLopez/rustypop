@@ -6,9 +6,11 @@ use std::sync::mpsc::Sender;
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Devices::Properties::*;
 use windows::Win32::Foundation::DEVPROPKEY;
-use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumeInformationW, GetVolumeNameForVolumeMountPointW, GetVolumePathNamesForVolumeNameW};
+use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW, GetVolumeNameForVolumeMountPointW, GetVolumePathNamesForVolumeNameW};
+use windows::Win32::System::WindowsProgramming::DRIVE_REMOVABLE;
+use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetThreadErrorMode};
 use windows::Win32::System::Ioctl::GUID_DEVINTERFACE_VOLUME;
-use windows::Win32::System::Registry::{HKEY, KEY_READ, RegCloseKey, RegQueryValueExW};
+use windows::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_DWORD, RegCloseKey, RegGetValueW, RegQueryValueExW};
 use windows::core::{GUID, HSTRING, PCWSTR, w};
 
 use super::Message;
@@ -18,6 +20,11 @@ use super::classify::Facts;
 const BATTERY: DEVPROPKEY = DEVPROPKEY { fmtid: GUID::from_u128(0x104ea319_6ee2_4701_bd47_8ddbf425bbe5), pid: 2 };
 /// The PC itself.
 const INTERNAL: GUID = GUID::from_u128(0x00000000_0000_0000_ffff_ffffffffffff);
+
+/// The PC's own socket for headphones: it is one thing, whatever is plugged into it.
+const JACK: u128 = 0x7275_7374_7970_6f70_0000_0000_0000_0001;
+/// A memory card, together with the number it got when it was formatted.
+const CARD: u128 = 0x7275_7374_7970_6f70_0000_0001_0000_0000;
 
 /// One node of the device tree.
 #[derive(Clone, Debug, Default)]
@@ -150,7 +157,7 @@ pub fn batteries() -> HashMap<u128, u8> {
 /// All that is plugged in and is not a part of the PC.
 pub fn plugged() -> Vec<Plugged> {
     const BUSES: [&str; 12] = ["DISPLAY\\", "USBPRINT\\", "SWD\\PRINTENUM\\", "USB\\", "USBSTOR\\", "HID\\", "SCSI\\", "SD\\", "XBOXGIP\\", "GIP\\", "SWD\\MMDEVAPI\\", "SWD\\WPDBUSENUM\\"];
-    let (mut nodes, mut wireless) = (vec![], HashSet::new());
+    let (mut nodes, mut wireless, mut jack) = (vec![], HashSet::new(), false);
     for id in present() {
         if is_bluetooth(&id) {
             wireless.extend(locate(&id).and_then(container));
@@ -159,7 +166,11 @@ pub fn plugged() -> Vec<Plugged> {
         if !BUSES.iter().any(|b| id.get(..b.len()).is_some_and(|p| p.eq_ignore_ascii_case(b))) {
             continue;
         }
-        let Some((node, container)) = locate(&id).and_then(|n| Some((n, container(n)?))) else { continue };
+        let Some(node) = locate(&id) else { continue };
+        let Some(container) = container(node) else {
+            jack |= is_jack(&id);
+            continue;
+        };
         nodes.push(Node {
             container,
             class: string(node, &DEVPKEY_Device_Class).unwrap_or_default(),
@@ -174,11 +185,37 @@ pub fn plugged() -> Vec<Plugged> {
     // What is connected through Bluetooth is told by Bluetooth.
     nodes.retain(|n| !wireless.contains(&n.container));
     let found = gather(nodes);
-    if !found.iter().any(|f| f.2.classes.iter().any(|c| c == "DiskDrive")) {
-        return found.into_iter().map(|(container, bare, facts)| Plugged { container, bare, facts, volume: None }).collect();
+    let readers: HashSet<u128> = found.iter().filter(|f| f.2.reader).map(|f| f.0).collect();
+    let (mut volumes, cards) = volumes(&readers);
+    let mut out: Vec<Plugged> = found.into_iter().map(|(container, bare, facts)| Plugged { container, bare, facts, volume: volumes.remove(&container) }).collect();
+    out.extend(cards.into_iter().map(|(number, v)| Plugged { container: CARD | number as u128, bare: false, facts: Facts { card: true, ..Facts::default() }, volume: Some(v) }));
+    if jack {
+        out.push(Plugged { container: JACK, bare: false, facts: Facts { jack: true, ..Facts::default() }, volume: None });
     }
-    let mut volumes = volumes();
-    found.into_iter().map(|(container, bare, facts)| Plugged { container, bare, facts, volume: volumes.remove(&container) }).collect()
+    out
+}
+
+/// Whether this sound output of the PC itself is its socket for headphones. Windows has it in the tree only while something is plugged in.
+fn is_jack(id: &str) -> bool {
+    let Some(guid) = output(id) else { return false };
+    let key = HSTRING::from(format!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\{guid}\\Properties"));
+    let (mut form, mut size) = (0u32, 4u32);
+    // SAFETY: the value is copied into a number of the size that is given; anything but a number of that size is refused.
+    let r = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, &key, w!("{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},0"), RRF_RT_REG_DWORD, None, Some((&raw mut form).cast()), Some(&mut size)) };
+    // Headphones, or a headset.
+    r.is_ok() && matches!(form, 3 | 5)
+}
+
+/// The number of a sound output, from the id of its node.
+fn output(id: &str) -> Option<&str> {
+    let start = "SWD\\MMDEVAPI\\{0.0.0.00000000}.";
+    id.get(..start.len()).filter(|s| s.eq_ignore_ascii_case(start)).and(id.get(start.len()..))
+}
+
+/// Whether a disk's id is that of a slot for memory cards.
+fn is_slot(id: &str) -> bool {
+    let id = id.to_uppercase();
+    ["SD/MMC", "SD_MMC", "SD#MMC", "SD_CARD", "SD&", "SDXC", "SDHC", "MICROSD", "MICRO_SD", "MULTI-CARD", "MULTICARD", "CARD_READER", "CARDREADER", "COMPACT_FLASH", "CRW"].iter().any(|w| id.contains(w)) && id.contains("DISK&")
 }
 
 /// Puts the nodes of each physical device together, and says whether it is bare. Mere hubs are left out.
@@ -211,6 +248,8 @@ fn gather(nodes: Vec<Node>) -> Vec<(u128, bool, Facts)> {
             gamepad: nodes.iter().any(|n| n.ids.contains("HID_DEVICE_SYSTEM_GAME") || n.ids.contains("UP:0001_U:0005") || n.ids.contains("UP:0001_U:0004") || n.id.to_uppercase().contains("&IG_")),
             monitor: nodes.iter().any(|n| n.class == "Monitor"),
             printer: nodes.iter().any(|n| matches!(n.class.as_str(), "Printer" | "PrintQueue") || n.service.eq_ignore_ascii_case("usbprint")),
+            scanner: nodes.iter().any(|n| n.class == "Image" && n.service.eq_ignore_ascii_case("usbscan")),
+            reader: disks.iter().any(|d| is_slot(&d.id)),
             phone,
             pen: nodes.iter().any(|n| n.ids.contains("UP:000D_U:0002")),
             fixed_disk: disks.iter().any(|d| d.id.to_uppercase().starts_with("SCSI\\") || !d.removable && !d.ids.contains("GENDISK")) || nodes.iter().any(|n| n.service.eq_ignore_ascii_case("UASPStor")),
@@ -259,26 +298,31 @@ fn says_nothing(name: &str) -> bool {
     n.len() < 3 || EMPTY.iter().any(|e| n.contains(e))
 }
 
-/// The volumes that have a letter, by the container of their disk. Nothing on them is read but their label.
-fn volumes() -> HashMap<u128, Volume> {
-    let mut out: HashMap<u128, Volume> = HashMap::new();
+/// The volumes that have a letter, by the container of their disk, and the memory cards, by their number: those in one of the `readers` and
+/// in a slot of the PC itself. Nothing on them is read but their label.
+fn volumes(readers: &HashSet<u128>) -> (HashMap<u128, Volume>, HashMap<u32, Volume>) {
+    let (mut out, mut cards) = (HashMap::<u128, Volume>::new(), HashMap::new());
+    // An empty slot is no reason for Windows to ask the user for a disk.
+    // SAFETY: only this thread's own way of telling errors.
+    let _ = unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, None) };
     let mut size = 0;
     // SAFETY: the buffers are given with their lengths; all names are terminated and outlive their calls.
     unsafe {
         let flags = CM_GET_DEVICE_INTERFACE_LIST_PRESENT;
         if CM_Get_Device_Interface_List_SizeW(&mut size, &GUID_DEVINTERFACE_VOLUME, PCWSTR::null(), flags) != CR_SUCCESS {
-            return out;
+            return (out, cards);
         }
         let mut buffer = vec![0u16; size as usize + 1024];
         if CM_Get_Device_Interface_ListW(&GUID_DEVINTERFACE_VOLUME, PCWSTR::null(), &mut buffer, flags) != CR_SUCCESS {
-            return out;
+            return (out, cards);
         }
         for path in list(&buffer) {
             let (mut kind, mut id, mut len) = (DEVPROPTYPE::default(), [0u8; 1024], 1024u32);
             if CM_Get_Device_Interface_PropertyW(&HSTRING::from(&path), &DEVPKEY_Device_InstanceId, &mut kind, Some(id.as_mut_ptr()), &mut len, 0) != CR_SUCCESS {
                 continue;
             }
-            let Some(container) = locate(&text(&units(&id[..len as usize]))).and_then(container) else { continue };
+            let Some(node) = locate(&text(&units(&id[..len as usize]))) else { continue };
+            let container = container(node);
             let mut volume = [0u16; 64];
             if GetVolumeNameForVolumeMountPointW(&HSTRING::from(format!("{path}\\")), &mut volume).is_err() {
                 continue;
@@ -288,17 +332,26 @@ fn volumes() -> HashMap<u128, Volume> {
                 continue;
             }
             let Some(root) = list(&roots).into_iter().find(|r| r.len() == 3) else { continue };
-            let (at, mut label, mut size, mut free) = (HSTRING::from(&root), [0u16; 261], 0, 0);
-            if GetVolumeInformationW(&at, Some(&mut label), None, None, None, None).is_err() || GetDiskFreeSpaceExW(&at, None, Some(&mut size), Some(&mut free)).is_err() {
+            let (at, mut label, mut number, mut size, mut free) = (HSTRING::from(&root), [0u16; 261], 0, 0, 0);
+            // Of the PC's own disks only what can be taken out is of interest: a card in its slot.
+            if container.is_none() && GetDriveTypeW(&at) != DRIVE_REMOVABLE {
                 continue;
             }
+            if GetVolumeInformationW(&at, Some(&mut label), Some(&mut number), None, None, None).is_err() || GetDiskFreeSpaceExW(&at, None, Some(&mut size), Some(&mut free)).is_err() {
+                continue;
+            }
+            let volume = Volume { root, label: text(&label), size, free };
+            let Some(container) = container.filter(|c| !readers.contains(c)) else {
+                cards.insert(number, volume);
+                continue;
+            };
             // Of several, the largest is what the user means.
             if out.get(&container).is_none_or(|v| v.size < size) {
-                out.insert(container, Volume { root, label: text(&label), size, free });
+                out.insert(container, volume);
             }
         }
     }
-    out
+    (out, cards)
 }
 
 /// Whether the interface belongs to a Bluetooth device. Some of them drop their connection every few seconds, and Bluetooth tells about them.
@@ -406,6 +459,19 @@ mod tests {
         assert_eq!(kind(vec![node(1, r"USB\VID_1&PID_2&MI_00\6", "WPD", "Pixel"), node(1, r"USB\VID_1&PID_2&MI_01\6", "Net", "")]), Some(Kind::Phone));
         // A dock with a network card and a card reader.
         assert_eq!(kind(vec![node(1, r"USB\VID_1\5", "Net", "Dock"), node(1, r"SWD\WPDBUSENUM\X", "WPD", "")]), Some(Kind::Generic));
+    }
+
+    #[test]
+    fn slots_and_sockets_are_known() {
+        assert!(is_slot(r"USBSTOR\DISK&VEN_GENERIC-&PROD_SD/MMC&REV_1.00\5&0") && is_slot(r"USBSTOR\Disk&Ven_Generic&Prod_Multi-Card&Rev_1.0\5"));
+        assert!(!is_slot(r"USBSTOR\DISK&VEN_KINGSTON&PROD_DATATRAVELER_3.0\5") && !is_slot(r"USBSTOR\DISK&VEN_SANDISK&PROD_ULTRA&REV_1.00\5"));
+        assert_eq!(output(r"SWD\MMDEVAPI\{0.0.0.00000000}.{7F99}"), Some("{7F99}"));
+        assert_eq!((output(r"SWD\MMDEVAPI\{0.0.1.00000000}.{7F99}"), output("SWD")), (None, None));
+        // A reader stays a device of its own, and does not pass for a drive.
+        let f = gather(vec![node(1, r"USB\VID_1\5", "USB", "Reader"), node(1, r"USBSTOR\DISK&VEN_GENERIC-&PROD_SD/MMC\5", "DiskDrive", "")]);
+        assert_eq!(classify(&f[0].2, None).0, Kind::Generic);
+        // No card has the number of the socket.
+        assert!(!(CARD..=CARD + u32::MAX as u128).contains(&JACK));
     }
 
     #[test]

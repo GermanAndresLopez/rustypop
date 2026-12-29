@@ -47,25 +47,25 @@ Choose one for all devices, for a type of device, or for just one of yours.
 
 ### Premium: real materials
 
-<img src="assets/en/devices-premium.png" alt="All 17 devices in the style Premium">
+<img src="assets/en/devices-premium.png" alt="All 22 devices in the style Premium">
 
 <details><summary>Its settings</summary><br><img src="assets/en/settings-premium.png" alt="The settings with Premium chosen"></details>
 
 ### Retro: like an old console
 
-<img src="assets/en/devices-retro.png" alt="All 17 devices in the style Retro">
+<img src="assets/en/devices-retro.png" alt="All 22 devices in the style Retro">
 
 <details><summary>Its settings</summary><br><img src="assets/en/settings-retro.png" alt="The settings with Retro chosen"></details>
 
 ### Clay: soft and matte
 
-<img src="assets/en/devices-clay.png" alt="All 17 devices in the style Clay">
+<img src="assets/en/devices-clay.png" alt="All 22 devices in the style Clay">
 
 <details><summary>Its settings</summary><br><img src="assets/en/settings-clay.png" alt="The settings with Clay chosen"></details>
 
 ### Hologram: lines of light
 
-<img src="assets/en/devices-hologram.png" alt="All 17 devices in the style Hologram">
+<img src="assets/en/devices-hologram.png" alt="All 22 devices in the style Hologram">
 
 <details><summary>Its settings</summary><br><img src="assets/en/settings-hologram.png" alt="The settings with Hologram chosen"></details>
 
@@ -112,6 +112,8 @@ you delete them.
 - No administrator rights, no drivers, no services. It only reads what devices report to Windows and never writes to them.
 - A battery appears only when the device tells Windows how much is left; RustyPop never guesses. Many devices with a wireless receiver do not tell.
 - Printers and network adapters are told when they are plugged in with a cable. Printers on the network, plain USB hubs and what is built into the PC are not.
+- Headphones with a cable are told where Windows notices that something is in the socket; it does not say which ones they are, so all of them share their choices. Memory cards are told when they get a drive letter.
+- Two devices with the same name are numbered in **My devices**, and each has its own switch, name, style and sounds.
 - When Windows does not say what kind of device it is, a generic model is shown, and you can choose the right one.
 - No notification appears while a full-screen program, a presentation or Windows' quiet time is active, and none is shown later for it.
 - Mice and keyboards that switch off to save power do not notify you each time they wake up, unless you ask for it under General.

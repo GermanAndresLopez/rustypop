@@ -598,7 +598,11 @@ impl Ui {
     /// True when it was switched.
     pub fn toggle(&mut self, key: &str, title: &str, about: &str, on: bool) -> bool {
         let a = self.row(title, about, [46.0, 26.0]);
-        let id_ = id((key, "toggle"));
+        self.switch(id((key, "toggle")), a, on)
+    }
+
+    /// The switch alone, 46 by 26. True when it was switched.
+    pub fn switch(&mut self, id_: Id, a: Area, on: bool) -> bool {
         let t = self.touch(id_, a, true);
         let (at, press) = (self.anim(id((id_, 0)), on as u8 as f32, 0.28), self.anim(id((id_, 1)), t.held as u8 as f32, 0.18));
         let c = self.colors;

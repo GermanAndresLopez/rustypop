@@ -1,5 +1,6 @@
 //! What the settings say and change, page by page.
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use super::preview::Spec;
@@ -107,6 +108,7 @@ fn sign(kind: Kind) -> &'static str {
     match kind {
         Kind::Buds => "\u{e7f6}",
         Kind::Headset => "\u{e95b}",
+        Kind::Wired => "\u{e7f6}",
         Kind::Speaker => "\u{e7f5}",
         Kind::Microphone => "\u{e720}",
         Kind::Phone => "\u{e8ea}",
@@ -115,12 +117,16 @@ fn sign(kind: Kind) -> &'static str {
         Kind::Keyboard => "\u{e765}",
         Kind::Mouse => "\u{e962}",
         Kind::Gamepad => "\u{e7fc}",
+        Kind::Wheel => "\u{e804}",
         Kind::Pen => "\u{edc6}",
+        Kind::Drawing => "\u{e76d}",
         Kind::Usb => "\u{e88e}",
+        Kind::Sd => "\u{e7f1}",
         Kind::Ssd => "\u{eda2}",
         Kind::Webcam => "\u{e8b8}",
         Kind::Monitor => "\u{e7f4}",
         Kind::Printer => "\u{e749}",
+        Kind::Scanner => "\u{e8fe}",
         Kind::Generic => "\u{e772}",
     }
 }
@@ -149,7 +155,13 @@ impl Model {
             return;
         }
         self.settings.kinds.retain(|_, c| *c != Choice::default());
-        self.settings.devices.retain(|_, c| *c != Choice::default());
+        self.settings.devices.retain(|_, c| !c.is_empty());
+        for s in &self.seen {
+            if let Some(c) = self.settings.devices.get_mut(&s.device.key) {
+                let label = s.device.volume.as_ref().map(|v| v.label.clone()).filter(|l| !l.is_empty());
+                (c.seen_name, c.seen_kind) = (label.or(s.device.name.clone()), Some(s.device.kind.id().into()));
+            }
+        }
         if let Some(file) = &self.file {
             let saved = self.settings.save(file);
             self.failed = saved.is_err();
@@ -184,8 +196,8 @@ impl Model {
         let mut all = self.seen.clone();
         for (key, c) in &self.settings.devices {
             if !all.iter().any(|s| s.device.key == *key) {
-                let kind = c.kind.as_deref().and_then(Kind::named).unwrap_or(Kind::Generic);
-                all.push(Seen { connected: false, device: Device { key: key.clone(), kind, ..Device::default() } });
+                let kind = c.seen_kind.as_deref().or(c.kind.as_deref()).and_then(Kind::named).unwrap_or(Kind::Generic);
+                all.push(Seen { connected: false, device: Device { key: key.clone(), kind, name: c.seen_name.clone(), ..Device::default() } });
             }
         }
         all.sort_by_key(|s| (!s.connected, self.name(&s.device).to_lowercase()));
@@ -204,6 +216,27 @@ impl Model {
     pub fn name(&self, d: &Device) -> String {
         let own = self.settings.devices.get(&d.key).and_then(|c| c.name.clone());
         own.or_else(|| d.volume.as_ref().map(|v| v.label.clone()).filter(|l| !l.is_empty())).or_else(|| d.name.clone()).unwrap_or_else(|| self.lang.kind(self.kind(d)).into())
+    }
+
+    /// The numbers of devices that have the same name, by their keys.
+    fn twins(&self, all: &[Seen]) -> HashMap<String, usize> {
+        let mut names: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+        for s in all {
+            names.entry(self.name(&s.device).to_lowercase()).or_default().push(&s.device.key);
+        }
+        names.retain(|_, keys| keys.len() > 1);
+        // By the key, so that the number stays when one of them connects.
+        names.values_mut().for_each(|keys| keys.sort_unstable());
+        names.values().flat_map(|keys| keys.iter().enumerate().map(|(i, k)| (k.to_string(), i + 1))).collect()
+    }
+
+    /// Switches the notifications of one device on or off.
+    fn mute(&mut self, key: &str, kind: Kind) {
+        let of_kind = self.settings.chosen(kind.id(), None).show;
+        let on = !self.settings.chosen(kind.id(), Some(key)).show;
+        // What holds for its kind need not be said again.
+        self.settings.devices.entry(key.into()).or_default().show = (on != of_kind).then_some(on);
+        self.dirty = true;
     }
 
     /// The name that is being changed.
@@ -784,7 +817,7 @@ fn kinds(ui: &mut Ui, m: &mut Model) {
                 Some(_) => m.t("Customized"),
                 None => m.t("As for all"),
             };
-            if list_row(ui, ("kind", i), sign(*kind), m.lang.kind(*kind), about, c.is_some()) {
+            if list_row(ui, ("kind", i), sign(*kind), m.lang.kind(*kind), about, c.is_some(), None).0 {
                 open = Some(*kind);
             }
         }
@@ -796,33 +829,40 @@ fn kinds(ui: &mut Ui, m: &mut Model) {
     }
 }
 
-fn list_row(ui: &mut Ui, key: (&str, usize), glyph: &str, name: &str, about: &str, lit: bool) -> bool {
+/// Whether it was opened, and whether its switch, if it has one, was used.
+fn list_row(ui: &mut Ui, key: (&str, usize), glyph: &str, name: &str, about: &str, lit: bool, on: Option<bool>) -> (bool, bool) {
     let h = 50.0 * ui.text_scale.max(1.0);
     let a = [ui.x + 8.0, ui.y, ui.w - 16.0, h];
     let c = ui.colors;
     let one = id(("row", key));
-    let t = ui.touch(one, a, true);
+    let beside = if on.is_some() { 66.0 } else { 0.0 };
+    let t = ui.touch(one, [a[0], a[1], a[2] - beside, h], true);
     let over = ui.anim(id((one, 0)), if t.held { 1.0 } else if t.over { 0.6 } else { 0.0 }, 0.15);
     ui.fill(a, 10.0, c.control, over);
     ui.label(glyph, Type::sign(20), [a[0] + 10.0, a[1], 28.0, h], if lit { c.accent } else { c.text });
     let right = ui.measure(about, SMALL, 300.0)[0].ceil() + 4.0;
-    ui.label(name, STRONG, [a[0] + 52.0, a[1], a[2] - 52.0 - right - 44.0, h], c.text);
-    ui.label(about, SMALL, [a[0] + a[2] - right - 34.0, a[1], right, h], if lit { c.text } else { c.soft });
-    ui.label("\u{e76c}", Type::sign(11), [a[0] + a[2] - 28.0, a[1], 18.0, h], c.soft);
+    ui.label(name, STRONG, [a[0] + 52.0, a[1], a[2] - 52.0 - right - 44.0 - beside, h], c.text);
+    ui.label(about, SMALL, [a[0] + a[2] - right - 34.0 - beside, a[1], right, h], if lit { c.text } else { c.soft });
+    ui.label("\u{e76c}", Type::sign(11), [a[0] + a[2] - 28.0 - beside, a[1], 18.0, h], c.soft);
     ui.ring(t.focused, a, 10.0);
+    let used = on.is_some_and(|on| ui.switch(id((one, "switch")), [a[0] + a[2] - 56.0, a[1] + h / 2.0 - 13.0, 46.0, 26.0], on));
     ui.y += h;
-    t.clicked
+    (t.clicked, used)
 }
 
 fn devices(ui: &mut Ui, m: &mut Model) {
-    ui.paragraph(m.t("Your paired Bluetooth devices and what is plugged in now. Open one to rename it or to give it its own style and sounds."));
+    ui.paragraph(m.t("Your paired Bluetooth devices and what is plugged in now. The switch turns the notifications of that one device on or off. Open a device to give it a name, a style and sounds of its own."));
     let mut all = m.devices();
+    let twins = m.twins(&all);
     let hidden = |m: &Model, s: &Seen| !s.connected && m.settings.devices.get(&s.device.key).is_some_and(|c| c.hidden);
     let any_hidden = all.iter().any(|s| hidden(m, s));
     if !m.all_devices {
         all.retain(|s| !hidden(m, s));
     }
-    let mut open = None;
+    if all.iter().any(|s| twins.contains_key(&s.device.key)) {
+        ui.paragraph(m.t("Two devices with the same name? The number tells them apart. Connect only one of them to see which it is: it moves up to Connected now. Then open it and give it a name."));
+    }
+    let (mut open, mut muted) = (None, None);
     if all.is_empty() {
         ui.group("", |ui| _ = ui.row(m.t("Nothing yet"), m.t("Pair a device in Windows or plug one in, and it will show up here."), [0.0; 2]));
     }
@@ -836,16 +876,22 @@ fn devices(ui: &mut Ui, m: &mut Model) {
             ui.block(0.0);
             for (i, s) in some.iter().enumerate() {
                 let (d, own) = (&s.device, m.settings.devices.get(&s.device.key));
+                let on = m.settings.chosen(m.kind(d).id(), Some(&d.key)).show;
                 let about = match (d.battery, &d.volume) {
                     _ if hidden(m, s) => m.t("Hidden").to_string(),
-                    _ if own.is_some_and(|c| c.show == Some(false)) => m.t("Without notifications").to_string(),
+                    _ if !on => m.t("Without notifications").to_string(),
                     (Some(b), _) => format!("{} {b} %", m.t("Battery")),
                     (_, Some(v)) => v.root.trim_end_matches('\\').into(),
                     _ if own.is_some() => m.t("Customized").into(),
                     _ => m.lang.kind(m.kind(d)).into(),
                 };
-                if list_row(ui, (if connected { "here" } else { "away" }, i), sign(m.kind(d)), &m.name(d), &about, own.is_some()) {
+                let name = twins.get(&d.key).map_or_else(|| m.name(d), |i| format!("{} ({i})", m.name(d)));
+                let (opened, switched) = list_row(ui, (if connected { "here" } else { "away" }, i), sign(m.kind(d)), &name, &about, own.is_some(), Some(on));
+                if opened {
                     open = Some(d.key.clone());
+                }
+                if switched {
+                    muted = Some((d.key.clone(), m.kind(d)));
                 }
             }
             ui.y += 8.0;
@@ -858,6 +904,10 @@ fn devices(ui: &mut Ui, m: &mut Model) {
                 ui.again = true;
             }
         });
+    }
+    if let Some((key, kind)) = muted {
+        m.mute(&key, kind);
+        ui.again = true;
     }
     if let Some(key) = open {
         m.open(Detail::Device(key));
@@ -884,6 +934,9 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
             ui.outline([a[0] + 0.5, a[1] + 0.5, a[2] - 1.0, a[3] - 1.0], 9.0, if focused { 2.0 } else { 1.0 }, if focused { c.accent } else { c.line }, 1.0);
             m.field = Some(a);
             let own = m.device(key).kind;
+            if own == Kind::Wired {
+                ui.row(m.t("One for all"), m.t("Windows only knows that something is in the socket, not what: all wired headphones share these choices."), [0.0; 2]);
+            }
             let auto = format!("{} ({})", m.t("Automatic"), m.lang.kind(own).to_lowercase());
             ui.row(m.t("What it is"), m.t("Pick the right one if RustyPop took it for something else."), [0.0; 2]);
             let names: Vec<&str> = [auto.as_str()].into_iter().chain(Kind::ALL.iter().map(|k| m.lang.kind(*k))).collect();
@@ -931,7 +984,7 @@ fn detail(ui: &mut Ui, m: &mut Model, d: &Detail) {
         }
     }
     let reset = m.t("Undo all of this");
-    if choice != Choice::default() {
+    if !choice.is_empty() {
         let size = ui.button_size(reset);
         if ui.button("reset", reset, [ui.x + 4.0, ui.y, size[0], size[1]], false) {
             new = Choice::default();
@@ -1185,6 +1238,31 @@ pub mod tests {
         m.rename("BT5.4 Mouse");
         m.save();
         assert!(m.settings.devices.is_empty(), "nothing is left behind");
+    }
+
+    #[test]
+    fn two_of_the_same_are_told_apart_and_muted_one_by_one() {
+        let mut m = model();
+        let buds = |key: &str, connected| Seen { connected, device: Device { key: key.into(), name: Some("Buds".into()), kind: Kind::Buds, ..Device::default() } };
+        m.seen = vec![buds("b", true), buds("a", false)];
+        let twins = m.twins(&m.devices());
+        assert_eq!((twins["a"], twins["b"]), (1, 2));
+        m.mute("b", Kind::Buds);
+        let shown = |m: &Model, key| m.settings.chosen("buds", Some(key)).show;
+        assert!(shown(&m, "a") && !shown(&m, "b"));
+        m.save();
+        // Away, it is still known by what it was.
+        m.seen.clear();
+        let d = m.device("b");
+        assert_eq!((m.name(&d).as_str(), m.kind(&d)), ("Buds", Kind::Buds));
+        m.mute("b", Kind::Buds);
+        m.save();
+        assert!(m.settings.devices.is_empty(), "nothing is left behind");
+        // Named, there are no twins any more.
+        m.seen = vec![buds("a", false), buds("b", true)];
+        m.detail = Some(Detail::Device("a".into()));
+        m.rename("Gym");
+        assert!(m.twins(&m.devices()).is_empty());
     }
 
     #[test]

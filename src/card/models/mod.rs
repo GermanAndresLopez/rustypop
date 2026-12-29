@@ -1,6 +1,7 @@
 //! The devices. Each one is built once from code; how it stands at second `t` is a pure function of `t`.
 
 mod buds;
+mod drawing;
 mod generic;
 mod headset;
 mod keyboard;
@@ -11,12 +12,16 @@ mod gamepad;
 mod pen;
 mod phone;
 mod printer;
+mod scanner;
+mod sd;
 mod speaker;
 mod ssd;
 mod tablet;
 mod usb;
 mod watch;
 mod webcam;
+mod wheel;
+mod wired;
 
 use std::ops::Range;
 
@@ -69,6 +74,7 @@ macro_rules! kinds {
 kinds! {
     Buds "buds" buds GREEN,
     Headset "headset" headset SILVER,
+    Wired "wired" wired SILVER,
     Speaker "speaker" speaker GRAPHITE,
     Microphone "microphone" microphone GRAPHITE,
     Phone "phone" phone LILAC,
@@ -77,12 +83,16 @@ kinds! {
     Keyboard "keyboard" keyboard SILVER,
     Mouse "mouse" mouse SAND,
     Gamepad "gamepad" gamepad LILAC,
+    Wheel "wheel" wheel SILVER,
     Pen "pen" pen CORAL,
+    Drawing "drawing" drawing SILVER,
     Usb "usb" usb CORAL,
+    Sd "sd" sd BLUE,
     Ssd "ssd" ssd BLUE,
     Webcam "webcam" webcam GRAPHITE,
     Monitor "monitor" monitor SILVER,
     Printer "printer" printer SILVER,
+    Scanner "scanner" scanner SILVER,
     Generic "generic" generic SILVER,
 }
 

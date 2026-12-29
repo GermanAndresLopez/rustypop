@@ -172,7 +172,7 @@ fn store(folder: &Path) -> Result<()> {
         }
         Ok(())
     };
-    let mut sheet = Sheet::new([w * 6, h * 3], |_, _| NIGHT);
+    let mut sheet = Sheet::new([w * 6, h * Kind::ALL.len().div_ceil(6)], |_, _| NIGHT);
     for (i, kind) in Kind::ALL.iter().enumerate() {
         tile(&mut sheet, *kind, ModelStyle::Premium, [i % 6 * w, i / 6 * h])?;
     }

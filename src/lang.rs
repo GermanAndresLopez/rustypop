@@ -78,6 +78,7 @@ impl Lang {
         self.t(match kind {
             Kind::Buds => "Wireless earbuds",
             Kind::Headset => "Headset",
+            Kind::Wired => "Wired headphones",
             Kind::Speaker => "Speaker",
             Kind::Microphone => "Microphone",
             Kind::Phone => "Phone",
@@ -86,12 +87,16 @@ impl Lang {
             Kind::Keyboard => "Keyboard",
             Kind::Mouse => "Mouse",
             Kind::Gamepad => "Gamepad",
+            Kind::Wheel => "Steering wheel",
             Kind::Pen => "Digital pen",
+            Kind::Drawing => "Drawing tablet",
             Kind::Usb => "USB drive",
+            Kind::Sd => "SD card",
             Kind::Ssd => "External disk",
             Kind::Webcam => "Webcam",
             Kind::Monitor => "Monitor",
             Kind::Printer => "Printer",
+            Kind::Scanner => "Scanner",
             Kind::Generic => "Device",
         })
     }

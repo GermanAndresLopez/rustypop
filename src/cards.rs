@@ -254,11 +254,12 @@ pub fn place(stage: &mut Stage, file: &Path, look: &Look, lang: Lang) -> Result<
 
 /// What a demo card says: made-up values, never shown for a real device.
 pub fn example(kind: Kind, lang: Lang, leaving: bool) -> Content {
-    let drive = matches!(kind, Kind::Usb | Kind::Ssd);
+    let drive = matches!(kind, Kind::Usb | Kind::Ssd | Kind::Sd);
     let level = match kind {
         Kind::Usb => Some(Level { text: format!("40 GB {}", lang.t("free")), filled: 0.38, low: false }),
         Kind::Ssd => Some(Level { text: format!("612 GB {}", lang.t("free")), filled: 0.39, low: false }),
-        Kind::Microphone | Kind::Webcam | Kind::Monitor | Kind::Printer | Kind::Generic => None,
+        Kind::Sd => Some(Level { text: format!("51 GB {}", lang.t("free")), filled: 0.2, low: false }),
+        Kind::Wired | Kind::Microphone | Kind::Wheel | Kind::Drawing | Kind::Webcam | Kind::Monitor | Kind::Printer | Kind::Scanner | Kind::Generic => None,
         Kind::Mouse => Some(Level { text: "14 %".into(), filled: 0.14, low: true }),
         _ => Some(Level { text: "82 %".into(), filled: 0.82, low: false }),
     };
@@ -285,6 +286,7 @@ fn opens(d: &Device) -> String {
     match &d.volume {
         Some(v) => v.root.clone(),
         None if d.bluetooth => "ms-settings:bluetooth".into(),
+        None if d.kind == Kind::Wired => "ms-settings:sound".into(),
         None => "ms-settings:connecteddevices".into(),
     }
 }

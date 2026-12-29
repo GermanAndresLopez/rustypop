@@ -70,7 +70,7 @@ impl Drop for Player {
 /// What "automatic" is for a device.
 fn for_kind(sound: Sound, kind: Kind) -> Sound {
     match (sound, kind) {
-        (Sound::Auto, Kind::Buds | Kind::Headset) => Sound::Chime,
+        (Sound::Auto, Kind::Buds | Kind::Headset | Kind::Wired) => Sound::Chime,
         (Sound::Auto, _) => Sound::Clay,
         _ => sound,
     }
@@ -81,6 +81,7 @@ fn melody(kind: Kind) -> (&'static [u8], f32, &'static [f32]) {
     match kind {
         Kind::Buds => (&[76, 83, 88], 0.13, &[0.4]),
         Kind::Headset => (&[64, 71, 80], 0.15, &[0.42]),
+        Kind::Wired => (&[71, 76, 83], 0.13, &[0.72]),
         Kind::Speaker => (&[57, 64, 69], 0.14, &[]),
         Kind::Microphone => (&[69, 76], 0.16, &[0.3]),
         Kind::Phone => (&[74, 81, 86], 0.11, &[]),
@@ -89,12 +90,16 @@ fn melody(kind: Kind) -> (&'static [u8], f32, &'static [f32]) {
         Kind::Keyboard => (&[72, 74, 76, 79], 0.09, &[0.5, 0.6, 0.69, 0.8, 0.93]),
         Kind::Mouse => (&[76, 81], 0.12, &[0.6]),
         Kind::Gamepad => (&[60, 67, 72, 79], 0.1, &[0.78, 0.88, 0.98, 1.08]),
+        Kind::Wheel => (&[55, 62, 67], 0.13, &[0.35]),
         Kind::Pen => (&[83, 86, 90], 0.1, &[0.3]),
+        Kind::Drawing => (&[79, 83, 88], 0.12, &[0.4]),
         Kind::Usb => (&[67, 74], 0.17, &[0.72]),
+        Kind::Sd => (&[71, 78], 0.15, &[0.72]),
         Kind::Ssd => (&[62, 69, 74], 0.13, &[0.62]),
         Kind::Webcam => (&[72, 79], 0.15, &[0.62]),
         Kind::Monitor => (&[60, 67, 76], 0.14, &[0.35]),
         Kind::Printer => (&[65, 69, 72], 0.36, &[0.5, 0.86, 1.22]),
+        Kind::Scanner => (&[64, 71, 74], 0.2, &[0.6]),
         Kind::Generic => (&[69, 74], 0.15, &[0.72]),
     }
 }
