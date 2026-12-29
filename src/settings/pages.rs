@@ -50,6 +50,9 @@ pub enum Ask {
     Place,
     /// Another language was chosen; the settings are saved.
     Language,
+    /// The icon beside the clock was switched on or off; the settings are saved.
+    Tray,
+    Quit,
 }
 
 /// What the window knows and changes.
@@ -903,6 +906,18 @@ fn general(ui: &mut Ui, m: &mut Model) {
             let done = if m.autostart { autostart::remove(autostart::name()) } else { autostart::add(autostart::name()).inspect_err(|e| log::error!("the startup entry cannot be written: {e}")).is_ok() };
             if done {
                 m.autostart = !m.autostart;
+            }
+        }
+        if ui.toggle("tray", m.t("Icon beside the clock"), m.t("RustyPop works without it too. To come back to these settings, open RustyPop again."), m.settings.tray_icon) {
+            (m.settings.tray_icon, m.dirty, m.ask) = (!m.settings.tray_icon, true, Some(Ask::Tray));
+        }
+        // Without the icon there is no menu to end it from.
+        if !m.settings.tray_icon {
+            let quit = m.t("Quit");
+            let size = ui.button_size(quit);
+            let a = ui.row(m.t("Quit RustyPop"), m.t("No more cards until you open it again."), size);
+            if ui.button("quit", quit, a, false) {
+                m.ask = Some(Ask::Quit);
             }
         }
     });

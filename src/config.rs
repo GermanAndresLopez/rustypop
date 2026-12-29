@@ -139,6 +139,8 @@ pub struct Settings {
     pub language: Option<String>,
     /// The introduction was seen.
     pub welcomed: bool,
+    /// The icon beside the clock.
+    pub tray_icon: bool,
     pub card_style: CardStyle,
     pub card_size: CardSize,
     /// Percent: makes the card smaller or larger.
@@ -184,6 +186,7 @@ impl Default for Settings {
             card_scale: 100,
             language: None,
             welcomed: false,
+            tray_icon: true,
             model_style: ModelStyle::default(),
             position: Position::default(),
             own_position: [500, 900],

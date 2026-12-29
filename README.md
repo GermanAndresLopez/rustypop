@@ -97,7 +97,8 @@ Every choice is shown at once in a live preview.
   Windows may warn the first time.
 
 It needs Windows 10 or 11 on a 64-bit Intel or AMD processor. RustyPop waits beside the clock: a click opens the settings, a right click lets you see
-a demo, pause it or quit. It starts with Windows only if you turn that on.
+a demo, pause it or quit. It starts with Windows only if you turn that on. The icon can be hidden under General; to open the settings then,
+open RustyPop again.
 
 **To remove it** use rustyfiles' *Remove*, or run `rustypop.exe --uninstall` and delete the folder. Your settings stay in `%APPDATA%\rustypop` until
 you delete them.

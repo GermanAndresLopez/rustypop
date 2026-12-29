@@ -98,7 +98,8 @@ Cada cambio se ve al momento en una vista previa en vivo.
   Windows puede avisarte la primera vez.
 
 Necesita Windows 10 u 11 y un procesador Intel o AMD de 64 bits. RustyPop espera junto al reloj: un clic abre los ajustes y el clic derecho permite ver
-una demo, pausarlo o salir. Solo se inicia con Windows si tú lo activas.
+una demo, pausarlo o salir. Solo se inicia con Windows si tú lo activas. El icono se puede ocultar en General; para abrir
+entonces los ajustes, abre RustyPop otra vez.
 
 **Para quitarlo** usa *Quitar* en rustyfiles, o ejecuta `rustypop.exe --uninstall` y borra la carpeta. Tus ajustes quedan en `%APPDATA%\rustypop` hasta
 que los borres.

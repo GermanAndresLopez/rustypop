@@ -95,6 +95,21 @@ impl App {
         }
     }
 
+    /// Shows the icon beside the clock or takes it away, as the settings say.
+    fn refresh_tray(&mut self, hwnd: HWND) {
+        let wanted = self.settings.as_deref().is_none_or(|f| config::load(f).settings.tray_icon);
+        if !wanted {
+            self.tray = None;
+            // Without the menu nobody could end a pause.
+            cards::pause(None);
+        } else if self.tray.is_none() {
+            match tray::Tray::new(hwnd, WM_TRAY) {
+                Ok(t) => self.tray = Some(t),
+                Err(e) => log::error!("there is no icon beside the clock: {e}"),
+            }
+        }
+    }
+
     /// Reads the look again. A file that makes no sense changes nothing.
     fn refresh_look(&mut self) {
         let new = match look::read(self.look_path.as_deref()) {
@@ -316,10 +331,7 @@ fn run(look_path: Option<PathBuf>, with_settings: bool) -> windows::core::Result
         Ok(d) => with_app(|a| a.detector = Some(d)),
         Err(e) => log::error!("devices cannot be watched: {e}"),
     }
-    match tray::Tray::new(hwnd, WM_TRAY) {
-        Ok(t) => with_app(|a| a.tray = Some(t)),
-        Err(e) => log::error!("there is no icon beside the clock: {e}"),
-    }
+    with_app(|a| a.refresh_tray(hwnd));
     if with_settings {
         open_settings(hwnd);
     }
@@ -408,7 +420,8 @@ fn show_cards() {
         let (look, lang) = look();
         match ask {
             settings::Ask::Demo(kind, key) => cards::show_demo(&mut stage, kind, key.as_deref(), file.as_deref(), &look, lang),
-            settings::Ask::Language => {}
+            // Done as they came.
+            settings::Ask::Language | settings::Ask::Tray | settings::Ask::Quit => {}
             settings::Ask::Place => {
                 if let Some(Err(e)) = file.as_deref().map(|f| cards::place(&mut stage, f, &look, lang)) {
                     log::error!("{e}");
@@ -457,13 +470,26 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         }
         WM_TRAY => on_tray(hwnd, lp.0 as u32 & 0xffff),
         WM_ASKED => {
-            let mut language = false;
+            let (mut language, mut tray, mut quit) = (false, false, false);
             ASKED.lock().unwrap_or_else(|e| e.into_inner()).retain(|a| {
-                language |= *a == settings::Ask::Language;
-                *a != settings::Ask::Language
+                match a {
+                    settings::Ask::Language => language = true,
+                    settings::Ask::Tray => tray = true,
+                    settings::Ask::Quit => quit = true,
+                    _ => return true,
+                }
+                false
             });
+            if quit {
+                // SAFETY: our own window, on its own thread.
+                let _ = unsafe { DestroyWindow(hwnd) };
+                return LRESULT(0);
+            }
             if language {
                 with_app(App::refresh_language);
+            }
+            if tray {
+                with_app(|a| a.refresh_tray(hwnd));
             }
             show_cards();
         }
