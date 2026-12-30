@@ -17,6 +17,7 @@
 - **El icono de la bandeja del sistema se puede ocultar.** Para abrir entonces los ajustes, abre RustyPop otra vez.
 - **El registro está en los ajustes**, en *Ayuda*, para leerlo o guardar una copia. También dice de qué no se avisó y por qué.
 - **Coreano**, el tercer idioma, aportado por [scarlel96-design](https://github.com/scarlel96-design) ([pull request 1](https://github.com/GermanAndresLopez/rustypop/pull/1)). ¡Gracias!
+- **Al actualizarse, RustyPop muestra una vez las novedades**, y otra vez cuando quieras en *Ayuda*.
 - **Un icono nuevo.**
 
 ### Cambiado
@@ -32,6 +33,7 @@
 - No siempre se avisaba cuando volvía un dispositivo del que se había dicho que se fue.
 - Los teléfonos que comparten su internet por USB no se reconocían como teléfonos.
 - Varios sonidos tenían un golpe de más después de su melodía.
+- Tras una actualización, *Iniciar con Windows* podía seguir abriendo la versión anterior, o ninguna.
 - Los ajustes se estiraban hasta los bordes en una ventana ancha.
 
 ## 0.1.0

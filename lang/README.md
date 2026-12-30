@@ -26,7 +26,7 @@ cargo run -- --render settings --lang fr --out welcome.png
 cargo run -- --render settings --page card --lang fr --out card.png
 ```
 
-The test says how much of each language is translated and finds texts whose left side was changed. The pages are `card`, `place`, `sounds`,
+The test says how much of each language is translated and finds texts whose left side was changed. The pages are `news`, `card`, `place`, `sounds`,
 `kinds`, `devices`, `general` and `log`. A file that is not valid JSON stops the build with its name and the line.
 
 ## Good to know

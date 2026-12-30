@@ -161,12 +161,17 @@ impl Choice {
     }
 }
 
+/// The version whose news the settings tell once after an update (`pages::news`).
+pub const NEWS: &str = "0.1.1";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     /// The code of the language the user chose. `None`: that of rustyfiles or Windows.
     pub language: Option<String>,
     /// The introduction was seen.
     pub welcomed: bool,
+    /// The version whose news were seen. A file without it is older than the news.
+    pub news: String,
     /// The icon beside the clock.
     pub tray_icon: bool,
     pub card_style: CardStyle,
@@ -217,6 +222,7 @@ impl Default for Settings {
             card_scale: 100,
             language: None,
             welcomed: false,
+            news: NEWS.into(),
             tray_icon: true,
             model_style: ModelStyle::default(),
             position: Position::default(),
@@ -244,7 +250,7 @@ impl Settings {
     pub fn parse(bytes: &[u8]) -> Option<Settings> {
         let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         let Value::Object(file) = serde_json::from_slice(bytes).ok()? else { return None };
-        let mut good = Settings::default();
+        let mut good = Settings { news: String::new(), ..Settings::default() };
         for (key, value) in file {
             // One bad entry does not cost the others here either.
             let value = match value {
@@ -266,6 +272,11 @@ impl Settings {
         good.card_scale = good.card_scale.clamp(70, 160);
         good.own_position = good.own_position.map(|v| v.min(1000));
         Some(good)
+    }
+
+    /// Whether RustyPop was updated and has not said yet what is new. Who is here for the first time gets the introduction instead.
+    pub fn has_news(&self) -> bool {
+        self.welcomed && self.news != NEWS
     }
 
     /// Whether a device that leaves gets a card.
@@ -337,13 +348,23 @@ mod tests {
     #[test]
     fn one_bad_field_does_not_lose_the_others() {
         let s = Settings::parse(br#"{ "position": "top_left", "card_style": "plaid", "volume": "loud", "duration_seconds": 8, "later": [1] }"#).unwrap();
-        assert_eq!(s, Settings { position: Position::TopLeft, duration_seconds: 8, ..Settings::default() });
+        assert_eq!(s, Settings { position: Position::TopLeft, duration_seconds: 8, news: String::new(), ..Settings::default() });
     }
 
     #[test]
     fn values_are_kept_in_range() {
         let s = Settings::parse(br#"{ "volume": 900, "duration_seconds": 100000, "card_scale": 5, "own_position": [4000, 20] }"#).unwrap();
         assert_eq!((s.volume, s.duration_seconds, s.card_scale, s.own_position), (100, 60, 70, [1000, 20]));
+    }
+
+    #[test]
+    fn news_are_told_once_after_an_update() {
+        assert_eq!(NEWS, env!("CARGO_PKG_VERSION"), "a new version needs its own news in pages::news");
+        let of = |file: &str| Settings::parse(file.as_bytes()).unwrap();
+        // 0.1.0 did not write down whose news were seen.
+        assert!(of(r#"{ "welcomed": true }"#).has_news() && of(r#"{ "welcomed": true, "news": "0.1.0" }"#).has_news());
+        assert!(!of(r#"{ "welcomed": false }"#).has_news());
+        assert!(!Settings { welcomed: true, ..Settings::default() }.has_news());
     }
 
     #[test]

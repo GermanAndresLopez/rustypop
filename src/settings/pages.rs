@@ -11,7 +11,7 @@ use crate::card::models::{Finish, Kind};
 use crate::card::place::{self, Rect};
 use crate::card::{Area, Layout};
 use crate::cards;
-use crate::config::{CardSize, CardStyle, Choice, FrameRate, ModelStyle, MonitorChoice, Notify, Position, Settings, Sound, Tone};
+use crate::config::{NEWS, CardSize, CardStyle, Choice, FrameRate, ModelStyle, MonitorChoice, Notify, Position, Settings, Sound, Tone};
 use crate::devices::{Device, Seen};
 use crate::lang::Lang;
 use crate::look::{Color, Look};
@@ -84,7 +84,9 @@ pub struct Model {
     pub autostart: bool,
     /// The introduction has just been seen.
     pub welcome: bool,
-    /// The introduction begins: its logo is still to come.
+    /// What is new in this version is shown, in place of the pages.
+    pub news: bool,
+    /// The introduction or the news begin: what moves in them is still to come.
     pub begins: bool,
     pub player: Player,
     /// Something is not saved yet.
@@ -257,7 +259,7 @@ impl Model {
 
     /// The card to preview, on the pages that have one.
     pub fn spec(&self) -> Option<Spec> {
-        if !self.settings.welcomed || self.stage().is_none() || self.page == Page::Place {
+        if !self.settings.welcomed || self.news || self.stage().is_none() || self.page == Page::Place {
             return None;
         }
         let (kind, key) = self.subject();
@@ -322,6 +324,9 @@ pub fn window(ui: &mut Ui, m: &mut Model, size: [f32; 2], stage: impl FnOnce(&mu
     m.field = None;
     if !m.settings.welcomed {
         return introduction(ui, m, size);
+    }
+    if m.news {
+        return news(ui, m, size);
     }
     side(ui, m, size);
     header(ui, m, size);
@@ -434,6 +439,64 @@ fn introduction(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
         }
         ui.y += b[1] + 12.0;
     });
+}
+
+/// The devices that came with this version, above its news.
+const NEW: [Kind; 7] = [Kind::Monitor, Kind::Printer, Kind::Scanner, Kind::Drawing, Kind::Wheel, Kind::Wired, Kind::Sd];
+
+/// Once after an update, and from the page Help: what is new, in a few lines.
+fn news(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
+    let c = ui.colors;
+    let come = id("news come");
+    if std::mem::take(&mut m.begins) {
+        ui.anim(come, 0.0, 0.9);
+        ui.again = true;
+        ui.focus = Some(ui.button_id("news end"));
+        ui.rewind();
+    }
+    if m.settings.news != NEWS {
+        // Seen is seen, also when the window is closed right away.
+        (m.settings.news, m.dirty) = (NEWS.into(), true);
+    }
+    let here = ui.anim(come, 1.0, 0.9);
+    let go = m.t("Continue");
+    let b = ui.button_size(go);
+    let b = [b[0].max(170.0), b[1]];
+    let foot = b[1] + 32.0;
+    let wide = (size[0] - 96.0).min(660.0);
+    ui.scrolling([0.0, 0.0, size[0], size[1] - foot], |ui| {
+        (ui.x, ui.w) = ((size[0] - wide) / 2.0, wide);
+        ui.y += 22.0;
+        let title = format!("{} {NEWS}", m.t("New in RustyPop"));
+        ui.y += ui.text(&title, TITLE.wrapped().centered(), ui.x, ui.y, wide, c.text) + 12.0;
+        // One after the other they rise into their places.
+        let each = wide / NEW.len() as f32;
+        for (i, kind) in NEW.into_iter().enumerate() {
+            let t = ((here - i as f32 * 0.07) / 0.55).clamp(0.0, 1.0);
+            ui.device(model_of(kind, ModelStyle::Premium), [ui.x + i as f32 * each, ui.y + (1.0 - t) * 14.0, each, 84.0], t);
+        }
+        ui.y += 98.0;
+        ui.group("", |ui| {
+            let all = [
+                ("\u{e772}", 0xe07a2c, m.t("Seven more types of device"), m.t("Monitors, printers, scanners, drawing tablets, steering wheels, wired headphones and SD cards.")),
+                ("\u{ea8f}", 0xc9922a, m.t("You decide when it tells you"), m.t("Smart, Always or Like Windows. You also choose how long mice and keyboards may sleep before they are told again.")),
+                ("\u{e702}", 0x1f9fb8, m.t("A switch for each device"), m.t("Under My devices you turn off the notifications of just one device.")),
+                ("\u{e790}", 0x8a63e8, m.t("Clearer settings"), m.t("In three groups, with the real notification on your own wallpaper as the preview.")),
+                ("\u{e774}", 0x2f7fe6, m.t("Now in Korean too"), m.t("Contributed by scarlel96-design. Thank you!")),
+                ("\u{e90f}", 0x3a9a5c, m.t("Faults corrected"), m.t("The settings no longer stay white, and a device that comes back is always told.")),
+            ];
+            for (glyph, color, title, about) in all {
+                ui.mark(glyph, color);
+                ui.row(title, about, [0.0; 2]);
+            }
+        });
+    });
+    if ui.button("news end", go, [(size[0] - b[0]) / 2.0, size[1] - foot + 12.0, b[0], b[1]], true) {
+        (m.news, m.replay) = (false, true);
+        ui.focus = None;
+        ui.rewind();
+        ui.again = true;
+    }
 }
 
 fn side(ui: &mut Ui, m: &mut Model, size: [f32; 2]) {
@@ -1085,6 +1148,12 @@ fn help(ui: &mut Ui, m: &mut Model) {
             m.t("It never uses the internet. The names of your devices stay on this PC. The glass background looks at the screen behind the notification only to draw it: nothing is kept."),
             [0.0; 2],
         );
+        let see = m.t("What is new");
+        let size = ui.button_size(see);
+        let a = ui.row(m.t("The changes in this version"), "", size);
+        if ui.button("news", see, a, false) {
+            (m.news, m.begins, ui.again) = (true, true, true);
+        }
     });
     ui.group(m.t("Log"), |ui| {
         ui.row(m.t("What this is for"), m.t("RustyPop writes down here what it does and what goes wrong. If something fails, save a copy and send it to whoever develops RustyPop, with a few words on what happened: it helps to find the fault and to make the program better. It holds neither the names of your devices nor their Bluetooth addresses, and it does not leave this PC unless you send it."), [0.0; 2]);
@@ -1288,6 +1357,7 @@ pub mod tests {
             seen: vec![],
             autostart: false,
             welcome: false,
+            news: false,
             begins: true,
             player: Player::default(),
             dirty: false,

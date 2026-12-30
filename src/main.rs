@@ -181,10 +181,11 @@ fn main() -> ExitCode {
     log::info!("RustyPop {} starts (language: {})", env!("CARGO_PKG_VERSION"), args.lang.as_deref().unwrap_or("not given"));
 
     let settings = data.map(|d| d.join("settings.json"));
-    let mut chosen_lang = None;
+    let (mut chosen_lang, mut news) = (None, false);
     if let Some(path) = &settings {
         let loaded = config::load(path);
         chosen_lang.clone_from(&loaded.settings.language);
+        news = loaded.settings.has_news();
         if loaded.first_run && let Err(e) = loaded.settings.save(path) {
             log::warn!("settings cannot be saved: {e}");
         }
@@ -195,7 +196,9 @@ fn main() -> ExitCode {
     app.refresh_look();
     APP.set(Some(app));
 
-    match run(look_path, !args.startup) {
+    autostart::follow(autostart::name());
+    // After an update the settings open once by themselves, to say what is new.
+    match run(look_path, !args.startup || news) {
         Ok(()) => {
             log::info!("RustyPop ends");
             ExitCode::SUCCESS
@@ -237,7 +240,8 @@ fn try_tools(args: &args::Args) -> Result<(), String> {
     if args.render.as_deref() == Some("settings") {
         let out = args.out.as_ref().ok_or("--render needs --out <file.png>")?;
         let (page, open) = args.page.as_deref().map_or(("card", false), |p| p.strip_suffix("+").map_or((p, false), |p| (p, true)));
-        let page = settings::Page::named(page).ok_or("--page: card, place, sounds, notices, devices, kinds, general or help, with a + for what is behind it")?;
+        let news = page == "news";
+        let page = settings::Page::named(if news { "card" } else { page }).ok_or("--page: news, card, place, sounds, notices, devices, kinds, general or help, with a + for what is behind it")?;
         let mut look = Look::of_windows(args.theme.as_deref());
         if args.theme.is_none() && let Read::Look(l) = look::read(std::env::var_os("RUSTYFILES_LOOK").map(PathBuf::from).as_deref()) {
             look = l;
@@ -249,7 +253,7 @@ fn try_tools(args: &args::Args) -> Result<(), String> {
             Some(s) => s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])).filter(|s: &[f32; 2]| s.iter().all(|v| (200.0..=4000.0).contains(v))).ok_or("--size: for example 1500x800")?,
             None => settings::SIZE,
         };
-        return settings::picture(page, open, start, config::Settings { welcomed: args.page.is_some(), ..config::Settings::default() }, (size, scale, scroll), out.as_ref()).map_err(|e| format!("the picture cannot be made: {e}"));
+        return settings::picture(page, open, start, config::Settings { welcomed: args.page.is_some(), news: if news { "" } else { config::NEWS }.into(), ..config::Settings::default() }, (size, scale, scroll), out.as_ref()).map_err(|e| format!("the picture cannot be made: {e}"));
     }
     let kind = match args.render.as_ref().or(args.demo.as_ref()) {
         Some(id) => Kind::named(id).ok_or_else(|| format!("\"{id}\" is not a model; there are: {}", Kind::ALL.iter().map(|k| k.id()).collect::<Vec<_>>().join(", ")))?,

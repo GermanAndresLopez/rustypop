@@ -204,6 +204,21 @@
     "Language": "Idioma",
     "Automatic uses the language of rustyfiles or Windows.": "Automático usa el idioma de rustyfiles o de Windows.",
     "3D device": "Dispositivo en 3D",
-    "Connected now": "Conectados ahora"
+    "Connected now": "Conectados ahora",
+    "New in RustyPop": "Novedades de RustyPop",
+    "Seven more types of device": "Siete tipos de dispositivo más",
+    "Monitors, printers, scanners, drawing tablets, steering wheels, wired headphones and SD cards.": "Monitores, impresoras, escáneres, tabletas gráficas, volantes, audífonos con cable y tarjetas SD.",
+    "You decide when it tells you": "Tú decides cuándo te avisa",
+    "Smart, Always or Like Windows. You also choose how long mice and keyboards may sleep before they are told again.": "Inteligente, Siempre o Como Windows. También eliges cuánto pueden dormir los ratones y teclados sin que te avise al despertar.",
+    "A switch for each device": "Un interruptor para cada dispositivo",
+    "Under My devices you turn off the notifications of just one device.": "En Mis dispositivos puedes desactivar las notificaciones de uno solo.",
+    "Clearer settings": "Ajustes más claros",
+    "In three groups, with the real notification on your own wallpaper as the preview.": "En tres grupos, y con la notificación real sobre tu propio fondo de pantalla como vista previa.",
+    "Now in Korean too": "Ahora también en coreano",
+    "Contributed by scarlel96-design. Thank you!": "Aportado por scarlel96-design. ¡Gracias!",
+    "Faults corrected": "Fallos corregidos",
+    "The settings no longer stay white, and a device that comes back is always told.": "Los ajustes ya no se quedan en blanco y siempre se avisa cuando vuelve un dispositivo del que se avisó que se fue.",
+    "What is new": "Ver novedades",
+    "The changes in this version": "Los cambios de esta versión"
   }
 }

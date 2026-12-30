@@ -13,6 +13,16 @@ pub fn dword(key: &str, name: &str) -> Option<u32> {
     (r == ERROR_SUCCESS).then_some(value)
 }
 
+/// A text of at most 1000 characters or so.
+pub fn text(key: &str, name: &str) -> Option<String> {
+    let (mut value, mut len) = ([0u16; 1024], 2048u32);
+    // SAFETY: the strings outlive the call, and `value` has as many bytes as `len` says.
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_SZ, None, Some(value.as_mut_ptr().cast()), Some(&mut len))
+    };
+    (r == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&value[..value.iter().position(|c| *c == 0).unwrap_or(value.len())]))
+}
+
 /// The first byte of a binary value.
 pub fn first_byte(key: &str, name: &str) -> Option<u8> {
     let (mut value, mut len) = ([0u8; 64], 64u32);

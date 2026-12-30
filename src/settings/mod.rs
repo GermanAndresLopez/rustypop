@@ -502,6 +502,7 @@ fn monitor() -> Result<Monitor> {
 fn model(start: Start, settings: Settings, seen: Vec<Seen>, monitor: &Monitor) -> Model {
     let scale = monitor.dpi as f32 / 96.0;
     Model {
+        news: settings.has_news(),
         settings,
         file: start.file,
         look: start.look,
@@ -673,7 +674,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
             let shift = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
             with(|p| {
                 if wp.0 as u16 == VK_ESCAPE.0 {
-                    (p.m.detail, p.due) = (None, true);
+                    (p.m.detail, p.m.news, p.due) = (None, false, true);
                 } else {
                     p.events.push_back(Event::Key(wp.0 as u16, shift));
                 }

@@ -204,6 +204,21 @@
     "Language": "언어",
     "Automatic uses the language of rustyfiles or Windows.": "자동은 rustyfiles 또는 Windows 언어를 따릅니다.",
     "3D device": "3D 장치",
-    "Connected now": "현재 연결됨"
+    "Connected now": "현재 연결됨",
+    "New in RustyPop": "RustyPop 새로운 기능",
+    "Seven more types of device": "장치 유형 7가지 추가",
+    "Monitors, printers, scanners, drawing tablets, steering wheels, wired headphones and SD cards.": "모니터, 프린터, 스캐너, 펜 태블릿, 레이싱 휠, 유선 이어폰, SD 카드.",
+    "You decide when it tells you": "알림 시점을 직접 선택",
+    "Smart, Always or Like Windows. You also choose how long mice and keyboards may sleep before they are told again.": "스마트, 항상, Windows처럼 중에서 선택합니다. 마우스와 키보드의 절전 시간도 정할 수 있습니다.",
+    "A switch for each device": "장치마다 스위치 제공",
+    "Under My devices you turn off the notifications of just one device.": "내 장치에서 원하는 장치의 알림만 끌 수 있습니다.",
+    "Clearer settings": "더 알기 쉬운 설정",
+    "In three groups, with the real notification on your own wallpaper as the preview.": "세 그룹으로 정리되었고, 내 배경 화면 위에 실제 알림을 미리 볼 수 있습니다.",
+    "Now in Korean too": "이제 한국어도 지원",
+    "Contributed by scarlel96-design. Thank you!": "scarlel96-design 님이 기여해 주셨습니다. 감사합니다!",
+    "Faults corrected": "오류 수정",
+    "The settings no longer stay white, and a device that comes back is always told.": "설정 창이 하얗게 남지 않으며, 연결 해제를 알린 장치가 다시 연결되면 항상 알려 줍니다.",
+    "What is new": "새로운 기능 보기",
+    "The changes in this version": "이 버전의 변경 사항"
   }
 }

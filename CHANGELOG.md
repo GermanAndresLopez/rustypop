@@ -17,6 +17,7 @@
 - **The icon in the system tray can be hidden.** To open the settings then, open RustyPop again.
 - **The log is in the settings**, under *Help*, to read it or save a copy. It also says what was not told, and why.
 - **Korean**, a third language, contributed by [scarlel96-design](https://github.com/scarlel96-design) ([pull request 1](https://github.com/GermanAndresLopez/rustypop/pull/1)). Thank you!
+- **After an update RustyPop says once what is new**, and again whenever you like under *Help*.
 - **A new icon.**
 
 ### Changed
@@ -32,6 +33,7 @@
 - A device that was told to have left was not always told when it came back.
 - Phones that share their internet over USB were not recognised as phones.
 - Several sounds had one more hit after their melody.
+- After an update *Start with Windows* could still open the older version, or none.
 - The settings stretched to the edges of a wide window.
 
 ## 0.1.0
