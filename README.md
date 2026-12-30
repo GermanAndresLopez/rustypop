@@ -26,7 +26,7 @@ RustyPop is an add-on for [rustyfiles](https://github.com/gelenmedya/rustyfiles)
 <img src="assets/en/new-devices.png" alt="The seven new devices: monitor, printer, scanner, drawing tablet, steering wheel, wired headphones and SD card">
 
 Seven more types of device, 22 in all. You decide when it tells you, each device has a switch of its own, and the settings explain themselves with drawings.
-There is a new icon, and Korean. Version 0.1.1 is not released yet: until then the download is 0.1.0. [Everything that changed](CHANGELOG.md).
+There is a new icon, and Korean thanks to [scarlel96-design](https://github.com/scarlel96-design). [Everything that changed](CHANGELOG.md).
 
 ## Written in Rust, light on your PC
 

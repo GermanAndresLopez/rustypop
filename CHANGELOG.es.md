@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) · **Español**
 
-## 0.1.1 (aún sin publicar)
+## 0.1.1
 
 <img src="assets/es/new-devices.png" alt="Los siete dispositivos nuevos: monitor, impresora, escáner, tableta gráfica, volante, audífonos con cable y tarjeta SD">
 
@@ -16,14 +16,14 @@
 - **Un interruptor para cada dispositivo** en *Mis dispositivos*. Los que tienen el mismo nombre salen numerados, y puedes ocultar alguno de la lista.
 - **El icono de la bandeja del sistema se puede ocultar.** Para abrir entonces los ajustes, abre RustyPop otra vez.
 - **El registro está en los ajustes**, en *Ayuda*, para leerlo o guardar una copia. También dice de qué no se avisó y por qué.
-- **Coreano**, traducido por un colaborador.
+- **Coreano**, el tercer idioma, aportado por [scarlel96-design](https://github.com/scarlel96-design) ([pull request 1](https://github.com/GermanAndresLopez/rustypop/pull/1)). ¡Gracias!
 - **Un icono nuevo.**
 
 ### Cambiado
 
 - **Los ajustes se entienden mejor**: tres grupos (Notificación, Dispositivos y Programa) y dibujos que explican las opciones.
 - **La vista previa es la notificación real** con su cristal real, sobre un pequeño escritorio con tu propio fondo de pantalla.
-- **Cristal, abajo a la derecha**, es como empieza una instalación nueva. Si ya elegiste algo, se queda como está.
+- **Cristal, abajo a la derecha**, es como empieza una instalación nueva. Quien ya usa RustyPop conserva su fondo y su posición.
 - Los textos hablan de notificaciones y dispositivos, en todos los idiomas.
 
 ### Corregido

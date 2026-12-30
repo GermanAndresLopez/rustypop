@@ -12,6 +12,11 @@
       "summary": "Notificaciones al conectar un dispositivo, con su nombre y su batería",
       "description": "Conecta unos auriculares Bluetooth, un mando, una memoria USB, un monitor o una impresora y una notificación te dice su nombre y, si el dispositivo lo informa, la batería o el espacio libre, con un modelo animado de ese tipo de dispositivo. También te avisa cuando queda poca batería. 22 modelos en cuatro estilos (Premium, Retro, Arcilla, Holograma), seis fondos, sonidos propios y ajustes para cada tipo y cada dispositivo. Sigue el tema, el color de énfasis, la fuente, el tamaño del texto, el idioma y HyperGlass de rustyfiles. Escrito en Rust: ocupa unos 5 MB mientras espera y no usa CPU; todo lo 3D vive en un proceso aparte que termina con la notificación. No usa la red ni necesita permisos de administrador. Guarda sus ajustes en %APPDATA%\\rustypop. Iniciar con Windows está desactivado hasta que tú lo actives.",
       "usage": "Pulsa Abrir: RustyPop espera en la bandeja del sistema y la primera vez muestra sus ajustes. Conecta algo, o elige Ver una demo. Un clic en su icono abre los ajustes; el clic derecho permite pausarlo o salir."
+    },
+    "zh-Hans": {
+      "summary": "设备连接时弹出通知，显示名称和电量",
+      "description": "连接蓝牙耳机、手柄、U 盘、显示器或打印机时，会弹出一条通知，显示设备名称，以及设备上报时的电量或剩余空间，并配有该类设备的动画模型。电量低时也会提醒。提供 4 种风格（Premium、Retro、Clay、Hologram）共 22 个模型、6 种背景、自带音效，并可按类型和设备分别设置。跟随 rustyfiles 的主题、强调色、字体、字号、语言和 HyperGlass。用 Rust 编写：待机约 5 MB 内存、零 CPU；所有 3D 相关逻辑在独立进程中运行，随通知结束。不联网、无需管理员权限。设置位于 %APPDATA%\\rustypop。随 Windows 启动默认关闭。",
+      "usage": "点击“打开”：RustyPop 驻留在系统托盘，首次会显示设置。连接设备或点击“查看演示”。点击托盘图标打开设置，右键可暂停或退出。"
     }
   }
 }

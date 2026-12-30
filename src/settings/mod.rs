@@ -787,7 +787,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
 pub fn picture(page: Page, detail: bool, start: Start, settings: Settings, (size, scale, scroll): ([f32; 2], f32, f32), out: &Path) -> Result<()> {
     let mut m = model(start, settings, made_up_devices(), &Monitor { work: RECT { right: 1920, bottom: 1032, ..Default::default() }, dpi: 96 });
     m.page = page;
-    m.log = ["13:20:24 INFO  a card was shown: 264 frames in 4.4 s", "13:20:19 INFO  arrived: usb (Volume), battery not known", "13:13:53 WARN  the settings could not be drawn: 0x887A0005", "13:13:30 ERROR the log cannot be copied", "13:12:02 INFO  RustyPop 0.1.0 starts (language: es)"].map(|l| format!("2026-12-29 {l}")).into();
+    m.log = ["13:20:24 INFO  a card was shown: 264 frames in 4.4 s", "13:20:19 INFO  arrived: usb (Volume), battery not known", "13:13:53 WARN  the settings could not be drawn: 0x887A0005", "13:13:30 ERROR the log cannot be copied", concat!("13:12:02 INFO  RustyPop ", env!("CARGO_PKG_VERSION"), " starts (language: es)")].map(|l| format!("2026-12-29 {l}")).into();
     m.detail = detail.then(|| if page == Page::Kinds { pages::Detail::Kind(Kind::Headset) } else { pages::Detail::Device("1".into()) });
     let size = size.map(|v| (v * scale) as u32);
     let mut panel = Panel::new(m, None, size, scale, true, Box::new(|_| {}))?;

@@ -2,7 +2,7 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
-## 0.1.1 (not released yet)
+## 0.1.1
 
 <img src="assets/en/new-devices.png" alt="The seven new devices: monitor, printer, scanner, drawing tablet, steering wheel, wired headphones and SD card">
 
@@ -16,14 +16,14 @@
 - **A switch for each device** in *My devices*. Devices with the same name are numbered, and one can be hidden from the list.
 - **The icon in the system tray can be hidden.** To open the settings then, open RustyPop again.
 - **The log is in the settings**, under *Help*, to read it or save a copy. It also says what was not told, and why.
-- **Korean**, translated by a contributor.
+- **Korean**, a third language, contributed by [scarlel96-design](https://github.com/scarlel96-design) ([pull request 1](https://github.com/GermanAndresLopez/rustypop/pull/1)). Thank you!
 - **A new icon.**
 
 ### Changed
 
 - **The settings are easier to understand**: three groups (Notification, Devices, Program), and drawings that explain the choices.
 - **The live preview is the real notification** with its real glass, on a small desktop with your own wallpaper.
-- **Glass, at the bottom right**, is what a new installation begins with. If you already chose something, it stays.
+- **Glass, at the bottom right**, is what a new installation begins with. Whoever already uses RustyPop keeps their background and place.
 - The texts speak of notifications and devices, in every language.
 
 ### Fixed

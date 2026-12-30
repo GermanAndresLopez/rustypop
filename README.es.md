@@ -26,7 +26,7 @@ RustyPop es un complemento de [rustyfiles](https://github.com/gelenmedya/rustyfi
 <img src="assets/es/new-devices.png" alt="Los siete dispositivos nuevos: monitor, impresora, escáner, tableta gráfica, volante, audífonos con cable y tarjeta SD">
 
 Siete tipos de dispositivo más, 22 en total. Tú decides cuándo te avisa, cada dispositivo tiene su propio interruptor y los ajustes se explican con dibujos.
-Hay un icono nuevo, y coreano. La versión 0.1.1 aún no está publicada: hasta entonces se descarga la 0.1.0. [Todo lo que cambió](CHANGELOG.es.md).
+Hay un icono nuevo, y coreano gracias a [scarlel96-design](https://github.com/scarlel96-design). [Todo lo que cambió](CHANGELOG.es.md).
 
 ## Hecho en Rust y ligero para tu PC
 
