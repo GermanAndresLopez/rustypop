@@ -21,7 +21,7 @@ También te avisa cuando queda poca batería y, si quieres, cuando un dispositiv
 
 RustyPop es un complemento de [rustyfiles](https://github.com/gelenmedya/rustyfiles) y sigue su aspecto. También funciona solo.
 
-## Novedades de la 0.1.1
+## Novedades de la 0.1.2
 
 <img src="assets/es/new-devices.png" alt="Los siete dispositivos nuevos: monitor, impresora, escáner, tableta gráfica, volante, audífonos con cable y tarjeta SD">
 

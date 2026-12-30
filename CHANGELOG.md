@@ -2,7 +2,7 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
-## 0.1.1
+## 0.1.2
 
 <img src="assets/en/new-devices.png" alt="The seven new devices: monitor, printer, scanner, drawing tablet, steering wheel, wired headphones and SD card">
 

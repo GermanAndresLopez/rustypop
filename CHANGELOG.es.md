@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) · **Español**
 
-## 0.1.1
+## 0.1.2
 
 <img src="assets/es/new-devices.png" alt="Los siete dispositivos nuevos: monitor, impresora, escáner, tableta gráfica, volante, audífonos con cable y tarjeta SD">
 

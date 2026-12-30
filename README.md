@@ -21,7 +21,7 @@ It also warns you when a battery runs low and, if you want, tells you when a dev
 
 RustyPop is an add-on for [rustyfiles](https://github.com/gelenmedya/rustyfiles) and follows its look. It also works alone.
 
-## New in 0.1.1
+## New in 0.1.2
 
 <img src="assets/en/new-devices.png" alt="The seven new devices: monitor, printer, scanner, drawing tablet, steering wheel, wired headphones and SD card">
 

@@ -267,7 +267,7 @@ fn pictures(to: &Path, lang: Lang) -> Result<()> {
         sheet.png(&to.join(format!("devices-{}.png", name.to_lowercase())))?;
     }
 
-    // What came with 0.1.1: four above, three below.
+    // What came with 0.1.2: four above, three below.
     let new = [Kind::Monitor, Kind::Printer, Kind::Scanner, Kind::Drawing, Kind::Wheel, Kind::Wired, Kind::Sd];
     let [w, h] = Layout::new(CardSize::Large, false, 1.0).size.map(|v| (v * 0.62) as i32 + 18);
     let mut sheet = Sheet::desktop([(w * 4 + 30) as usize, (h * 2 + 30) as usize], 0);

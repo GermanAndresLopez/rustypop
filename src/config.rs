@@ -162,7 +162,7 @@ impl Choice {
 }
 
 /// The version whose news the settings tell once after an update (`pages::news`).
-pub const NEWS: &str = "0.1.1";
+pub const NEWS: &str = "0.1.2";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
