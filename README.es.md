@@ -21,12 +21,13 @@ También te avisa cuando queda poca batería y, si quieres, cuando un dispositiv
 
 RustyPop es un complemento de [rustyfiles](https://github.com/gelenmedya/rustyfiles) y sigue su aspecto. También funciona solo.
 
-## Novedades de la 0.1.2
+## Novedades de la 0.1.3
 
 <img src="assets/es/new-devices.png" alt="Los siete dispositivos nuevos: monitor, impresora, escáner, tableta gráfica, volante, audífonos con cable y tarjeta SD">
 
 Siete tipos de dispositivo más, 22 en total. Tú decides cuándo te avisa, cada dispositivo tiene su propio interruptor y los ajustes se explican con dibujos.
-Hay un icono nuevo, y coreano gracias a [scarlel96-design](https://github.com/scarlel96-design). [Todo lo que cambió](CHANGELOG.es.md).
+Hay un icono nuevo, y coreano gracias a [scarlel96-design](https://github.com/scarlel96-design). Y al actualizar
+en rustyfiles, la versión nueva entra sola. [Todo lo que cambió](CHANGELOG.es.md).
 
 ## Hecho en Rust y ligero para tu PC
 

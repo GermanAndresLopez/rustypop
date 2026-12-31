@@ -2,6 +2,16 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 0.1.3
+
+### New
+
+- **An update in rustyfiles takes effect at once.** From this version on, a RustyPop that is running gives way to the new version by itself.
+
+### Fixed
+
+- Opening RustyPop after an update opens the new version, also when the older one was still running. When you update from 0.1.0, press *Open* once.
+
 ## 0.1.2
 
 <img src="assets/en/new-devices.png" alt="The seven new devices: monitor, printer, scanner, drawing tablet, steering wheel, wired headphones and SD card">

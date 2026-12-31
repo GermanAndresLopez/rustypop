@@ -21,12 +21,13 @@ It also warns you when a battery runs low and, if you want, tells you when a dev
 
 RustyPop is an add-on for [rustyfiles](https://github.com/gelenmedya/rustyfiles) and follows its look. It also works alone.
 
-## New in 0.1.2
+## New in 0.1.3
 
 <img src="assets/en/new-devices.png" alt="The seven new devices: monitor, printer, scanner, drawing tablet, steering wheel, wired headphones and SD card">
 
 Seven more types of device, 22 in all. You decide when it tells you, each device has a switch of its own, and the settings explain themselves with drawings.
-There is a new icon, and Korean thanks to [scarlel96-design](https://github.com/scarlel96-design). [Everything that changed](CHANGELOG.md).
+There is a new icon, and Korean thanks to [scarlel96-design](https://github.com/scarlel96-design). And after an update
+in rustyfiles the new version takes over by itself. [Everything that changed](CHANGELOG.md).
 
 ## Written in Rust, light on your PC
 
