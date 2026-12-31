@@ -84,6 +84,37 @@ pub fn end_older() -> bool {
     replaces(&program, &running) && end_running()
 }
 
+/// rustyfiles' note in an add-on's folder of which version is installed.
+pub fn installed_note() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    version(&program)?;
+    Some(program.ancestors().nth(2)?.join("installed.json"))
+}
+
+/// The program of a newer version, when rustyfiles has installed one beside this one.
+pub fn newer_installed() -> Option<PathBuf> {
+    // While it is being written it makes no sense; the end of the writing is told too.
+    let note: serde_json::Value = serde_json::from_slice(&std::fs::read(installed_note()?).ok()?).ok()?;
+    let ours = std::env::current_exe().ok()?;
+    let program = ours.ancestors().nth(2)?.join(note.get("version")?.as_str()?).join(ours.file_name()?);
+    (replaces(&program, &ours) && program.is_file()).then_some(program)
+}
+
+/// Starts the newer version, which ends this one (`end_older`) and takes its place.
+pub fn start_newer(program: &Path, args: impl IntoIterator<Item = std::ffi::OsString>) -> std::io::Result<()> {
+    let mut command = std::process::Command::new(program);
+    // Not in our own folder, which rustyfiles wants to remove.
+    if let Some(dir) = program.parent() {
+        command.current_dir(dir);
+    }
+    command.args(args).spawn().map(drop)
+}
+
+/// The version that the folder of a program is named after.
+fn version(program: &Path) -> Option<Vec<u32>> {
+    program.parent()?.file_name()?.to_str()?.split('.').map(|n| n.parse().ok()).collect()
+}
+
 /// The program file of the running instance.
 fn running_program() -> Option<PathBuf> {
     let h = window()?;
@@ -101,7 +132,6 @@ fn running_program() -> Option<PathBuf> {
 
 /// Whether `program` is a newer version than `running`, both in rustyfiles' folders `<id>\<version>`. A copy kept elsewhere is left alone.
 fn replaces(program: &Path, running: &Path) -> bool {
-    let version = |p: &Path| -> Option<Vec<u32>> { p.parent()?.file_name()?.to_str()?.split('.').map(|n| n.parse().ok()).collect() };
     let home = |p: &Path| p.ancestors().nth(2).map(|h| h.to_string_lossy().to_lowercase());
     home(program) == home(running) && matches!((version(program), version(running)), (Some(new), Some(old)) if new > old)
 }

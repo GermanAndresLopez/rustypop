@@ -293,7 +293,7 @@ pub fn watch(file: &Path, changed: impl Fn() + Send + 'static) {
         };
         let dir = match handle {
             Ok(h) => Directory(h),
-            Err(e) => return log::info!("look.json is not watched: {e}"),
+            Err(e) => return log::info!("{name} is not watched: {e}"),
         };
         // u32: the records must be aligned to four bytes.
         let mut buffer = [0u32; 1024];
@@ -313,7 +313,7 @@ pub fn watch(file: &Path, changed: impl Fn() + Send + 'static) {
                 )
             };
             if let Err(e) = r {
-                return log::warn!("look.json is not watched any more: {e}");
+                return log::warn!("{name} is not watched any more: {e}");
             }
             // Rounded up: a name with an odd number of letters ends in the middle of a word.
             let words = &buffer[..(len as usize).div_ceil(4).min(buffer.len())];
@@ -323,8 +323,8 @@ pub fn watch(file: &Path, changed: impl Fn() + Send + 'static) {
             }
         }
     };
-    if let Err(e) = std::thread::Builder::new().name("look".into()).stack_size(128 * 1024).spawn(run) {
-        log::warn!("look.json is not watched: {e}");
+    if let Err(e) = std::thread::Builder::new().name("watch".into()).stack_size(128 * 1024).spawn(run) {
+        log::warn!("{} is not watched: {e}", file.display());
     }
 }
 

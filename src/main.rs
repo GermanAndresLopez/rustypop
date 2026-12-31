@@ -57,6 +57,8 @@ const WM_TRAY: u32 = WM_APP + 4;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 /// The settings window asks for something.
 const WM_ASKED: u32 = WM_APP + 5;
+/// rustyfiles may have installed a newer version.
+const WM_UPDATED: u32 = WM_APP + 6;
 
 /// The message by which a new taskbar makes itself known.
 static TASKBAR: AtomicU32 = AtomicU32::new(0);
@@ -78,6 +80,8 @@ struct App {
     demo: usize,
     /// The language chosen in the settings.
     chosen_lang: Option<String>,
+    /// The newer version that was started to take over: one writing of a file is told more than once.
+    newer: Option<PathBuf>,
 }
 
 impl App {
@@ -113,6 +117,20 @@ impl App {
                 Ok(t) => self.tray = Some(t),
                 Err(e) => log::error!("there is no icon beside the clock: {e}"),
             }
+        }
+    }
+
+    /// After an update in rustyfiles the new version takes over: it is started, and it ends this one.
+    fn give_way(&mut self) {
+        let Some(newer) = instance::newer_installed().filter(|n| self.newer.as_ref() != Some(n)) else { return };
+        let named = [("--theme", &self.theme), ("--lang", &self.lang)];
+        let args = named.into_iter().filter_map(|(name, value)| Some([name.into(), value.as_ref()?.into()])).flatten();
+        match instance::start_newer(&newer, std::iter::once("--startup".into()).chain(args)) {
+            Ok(()) => {
+                log::info!("rustyfiles installed a newer version: it takes over");
+                self.newer = Some(newer);
+            }
+            Err(e) => log::warn!("the newer version cannot be started: {e}"),
         }
     }
 
@@ -165,6 +183,13 @@ fn main() -> ExitCode {
     if args.demo.is_some() || args.render.is_some() || args.place || args.list_devices {
         return tools(&args);
     }
+    // The startup entry can still name an older version than the one installed.
+    if let Some(newer) = instance::newer_installed() {
+        match instance::start_newer(&newer, std::env::args_os().skip(1)) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(e) => log::warn!("the newer version cannot be started: {e}"),
+        }
+    }
     let mut lock = instance::lock();
     if matches!(lock, Ok(None)) && instance::end_older() {
         log::info!("an older version was running and was ended");
@@ -197,7 +222,7 @@ fn main() -> ExitCode {
     }
 
     let look_path = look::path(std::env::var_os("RUSTYFILES_LOOK").map(PathBuf::from), std::env::current_exe().ok().as_deref());
-    let mut app = App { look: Look::of_windows(args.theme.as_deref()), look_path: look_path.clone(), theme: args.theme, lang: args.lang, settings, detector: None, tray: None, panel: None, demo: 0, chosen_lang };
+    let mut app = App { look: Look::of_windows(args.theme.as_deref()), look_path: look_path.clone(), theme: args.theme, lang: args.lang, settings, detector: None, tray: None, panel: None, demo: 0, chosen_lang, newer: None };
     app.refresh_look();
     APP.set(Some(app));
 
@@ -343,6 +368,12 @@ fn run(look_path: Option<PathBuf>, with_settings: bool) -> windows::core::Result
         });
     }
     let window = hwnd.0 as isize;
+    if let Some(note) = instance::installed_note() {
+        look::watch(&note, move || {
+            // SAFETY: posting to a window that is gone fails and does nothing.
+            let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_UPDATED, WPARAM(0), LPARAM(0)) };
+        });
+    }
     with_app(|a| a.refresh_nap());
     let detector = devices::start(move |events| {
         // Also without events: the list in the settings has changed.
@@ -520,6 +551,7 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             show_cards();
         }
+        WM_UPDATED => with_app(App::give_way),
         WM_LOOK_CHANGED | WM_SETTINGCHANGE => with_app(App::refresh_look),
         WM_DEVICES => {
             with_app(|a| a.panel.iter_mut().for_each(child::Panel::devices_changed));
