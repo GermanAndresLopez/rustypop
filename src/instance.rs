@@ -1,9 +1,13 @@
 //! One RustyPop per session. A second start asks the first one to open its settings; `--uninstall` asks it to end.
 
+use std::os::windows::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
-use windows::Win32::System::Threading::{CreateMutexW, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    CreateMutexW, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
+};
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, PostMessageW, WM_APP, WM_CLOSE};
-use windows::core::{PCWSTR, w};
+use windows::core::{PCWSTR, PWSTR, w};
 
 /// The class of the hidden window that receives the messages.
 pub const CLASS: PCWSTR = w!("RustyPop.Main");
@@ -70,5 +74,49 @@ pub fn end_running() -> bool {
             }
             Err(_) => window().is_none(),
         }
+    }
+}
+
+/// rustyfiles updates an add-on while it runs, and leaves the older version running. When that is the instance there is, it is ended, so
+/// that opening RustyPop after an update opens the new one. True when it ended.
+pub fn end_older() -> bool {
+    let (Some(running), Ok(program)) = (running_program(), std::env::current_exe()) else { return false };
+    replaces(&program, &running) && end_running()
+}
+
+/// The program file of the running instance.
+fn running_program() -> Option<PathBuf> {
+    let h = window()?;
+    let (mut pid, mut path, mut len) = (0, [0u16; 1024], 1024);
+    // SAFETY: `len` is the size of `path`, which outlives the call; the process handle is closed right after its only use.
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let read = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(process);
+        read.ok()?;
+    }
+    Some(std::ffi::OsString::from_wide(path.get(..len as usize)?).into())
+}
+
+/// Whether `program` is a newer version than `running`, both in rustyfiles' folders `<id>\<version>`. A copy kept elsewhere is left alone.
+fn replaces(program: &Path, running: &Path) -> bool {
+    let version = |p: &Path| -> Option<Vec<u32>> { p.parent()?.file_name()?.to_str()?.split('.').map(|n| n.parse().ok()).collect() };
+    let home = |p: &Path| p.ancestors().nth(2).map(|h| h.to_string_lossy().to_lowercase());
+    home(program) == home(running) && matches!((version(program), version(running)), (Some(new), Some(old)) if new > old)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_newer_version_beside_the_running_one_replaces_it() {
+        let of = |program: &str, running: &str| replaces(Path::new(program), Path::new(running));
+        assert!(of(r"C:\a\rustypop\0.1.10\rustypop.exe", r"C:\A\rustypop\0.1.9\rustypop.exe"));
+        assert!(!of(r"C:\a\rustypop\0.1.2\rustypop.exe", r"C:\a\rustypop\0.1.2\rustypop.exe"));
+        assert!(!of(r"C:\a\rustypop\0.1.0\rustypop.exe", r"C:\a\rustypop\0.1.2\rustypop.exe"));
+        assert!(!of(r"C:\a\rustypop\0.1.2\rustypop.exe", r"D:\mine\0.1.0\rustypop.exe"));
+        assert!(!of(r"C:\a\release\rustypop.exe", r"C:\a\debug\rustypop.exe"));
     }
 }

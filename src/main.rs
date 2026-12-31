@@ -165,7 +165,12 @@ fn main() -> ExitCode {
     if args.demo.is_some() || args.render.is_some() || args.place || args.list_devices {
         return tools(&args);
     }
-    let _lock = match instance::lock() {
+    let mut lock = instance::lock();
+    if matches!(lock, Ok(None)) && instance::end_older() {
+        log::info!("an older version was running and was ended");
+        lock = instance::lock();
+    }
+    let _lock = match lock {
         Ok(Some(lock)) => lock,
         Ok(None) => {
             if !args.startup && !instance::ask_for_settings() {
